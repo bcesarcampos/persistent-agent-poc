@@ -54,7 +54,7 @@ docs/decision-report.md evidence report (PR5)
 tests/                  local tests; no model or network calls
 ```
 
-Checkpoints (`*.sqlite`) and `data/` are gitignored. They stay on the machine that runs the agent.
+Checkpoint databases (`*.sqlite`, `*.sqlite3`, `*.db`) and their SQLite sidecars (`-wal`, `-shm`, `-journal`) are gitignored, along with `data/`. They stay on the machine that runs the agent.
 
 ## Configuration
 
@@ -72,16 +72,16 @@ CI does not receive these values. Tests and lint do not call Anthropic, LangSmit
 
 ## How to run
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer and uv 0.13.15. CI installs that uv release and checks its SHA-256 checksum.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -U uv
+python -m pip install uv==0.13.15
 uv sync --frozen
 cp .env.example .env
 uv run ruff check .
 uv run pytest
 ```
 
-`uv sync` installs the pinned dependencies from `uv.lock`, including the dev tools (pytest and ruff). `.env` is only needed once the agent exists (PR2). The scaffold tests pass without it.
+`uv sync` installs the pinned dependencies from `uv.lock`, including the dev tools (pytest and ruff). The project build uses `hatchling==1.33.0`. `.env` is only needed once the agent exists (PR2). The scaffold tests pass without it.

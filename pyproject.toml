@@ -20,8 +20,17 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+required-version = "==0.13.15"
+build-constraint-dependencies = [
+    { requirement = "hatchling==1.33.0", hashes = [
+        "sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d",
+        "sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef",
+    ] },
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/poc_agent"]
