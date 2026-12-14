@@ -1,0 +1,110 @@
+"""Environment configuration. Secrets are read from the process environment only."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_CEILING_USD = Decimal(50)
+DEFAULT_RUN_CAP_USD = Decimal(2)
+DEFAULT_WARN_RATIO = Decimal("0.75")
+DEFAULT_STOP_RATIO = Decimal("0.90")
+DEFAULT_DATA_DIR = Path("data")
+
+_THREAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+class ConfigError(ValueError):
+    """An environment value is missing or not usable."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Non-secret defaults plus whatever the environment provided."""
+
+    anthropic_api_key: str
+    anthropic_model: str
+    langsmith_api_key: str
+    langsmith_tracing: bool
+    langsmith_project: str
+    cost_ceiling_usd: Decimal
+    run_cost_cap_usd: Decimal
+    warn_ratio: Decimal
+    stop_ratio: Decimal
+    data_dir: Path
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        """Build settings from the current environment."""
+        ceiling = _decimal("POC_COST_CEILING_USD", DEFAULT_CEILING_USD)
+        run_cap = _decimal("POC_RUN_COST_CAP_USD", DEFAULT_RUN_CAP_USD)
+        warn_ratio = _decimal("POC_COST_WARN_RATIO", DEFAULT_WARN_RATIO)
+        stop_ratio = _decimal("POC_COST_STOP_RATIO", DEFAULT_STOP_RATIO)
+        if ceiling <= 0:
+            raise ConfigError("POC_COST_CEILING_USD must be greater than 0")
+        if run_cap <= 0:
+            raise ConfigError("POC_RUN_COST_CAP_USD must be greater than 0")
+        if not (Decimal(0) < warn_ratio < stop_ratio <= Decimal(1)):
+            raise ConfigError("Require 0 < POC_COST_WARN_RATIO < POC_COST_STOP_RATIO <= 1")
+        data_dir = Path(os.environ.get("POC_DATA_DIR", "") or DEFAULT_DATA_DIR)
+        tracing = os.environ.get("LANGSMITH_TRACING", "") == "true"
+        return cls(
+            anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+            anthropic_model=os.environ.get("ANTHROPIC_MODEL", "") or DEFAULT_MODEL,
+            langsmith_api_key=os.environ.get("LANGSMITH_API_KEY", ""),
+            langsmith_tracing=tracing,
+            langsmith_project=os.environ.get("LANGSMITH_PROJECT", ""),
+            cost_ceiling_usd=ceiling,
+            run_cost_cap_usd=run_cap,
+            warn_ratio=warn_ratio,
+            stop_ratio=stop_ratio,
+            data_dir=data_dir,
+        )
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """Load ``KEY=VALUE`` lines from ``.env`` without overriding existing variables.
+
+    Values are not logged. A missing file is ignored.
+    """
+    file = path or Path.cwd() / ".env"
+    if not file.is_file():
+        return
+    for raw in file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        os.environ[key] = value.strip().strip('"').strip("'")
+
+
+def validate_thread_id(thread_id: str) -> str:
+    """Return ``thread_id`` when it is safe to use as a directory name.
+
+    Raises:
+        ConfigError: The id is empty or contains characters other than
+            letters, digits, ``.``, ``_``, and ``-``.
+    """
+    if not _THREAD_ID.fullmatch(thread_id):
+        raise ConfigError(
+            "thread id must be 1-64 characters of letters, digits, '.', '_' or '-', "
+            "and must start with a letter or digit"
+        )
+    return thread_id
+
+
+def _decimal(name: str, default: Decimal) -> Decimal:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return Decimal(raw)
+    except InvalidOperation as exc:
+        raise ConfigError(f"{name} must be a decimal number, got {raw!r}") from exc

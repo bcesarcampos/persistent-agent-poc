@@ -1,6 +1,7 @@
 """Persistent read-only research-watcher proof of concept.
 
-Agent behavior is intentionally absent from this scaffold. PR2 adds it.
+Importing this package does not construct an agent or open a network client.
+The CLI (`poc-agent`) loads the agent when a command runs.
 """
 
 __version__ = "0.1.0"

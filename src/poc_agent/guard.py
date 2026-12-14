@@ -1,0 +1,262 @@
+"""Stop a run before model spend can reach the POC ceiling.
+
+The ceiling is ``POC_COST_CEILING_USD`` (default 50). Before every model
+call the guard estimates that call from the pinned price table and refuses
+it when current spend, or current spend plus the estimate, is at or above
+90 percent of the ceiling. At or above 75 percent it warns and still allows
+the call, unless the estimate would cross the stop line.
+
+A per-run cap (``POC_RUN_COST_CAP_USD``, default 2) applies the same
+estimate check to spend recorded during the current invocation only.
+Earlier invocations of the same thread count toward the ceiling, not the cap.
+
+Alerts are printed to stderr and written as JSON under ``data/alerts/`` so
+an operator can relay them. The same row is stored in the local ledger.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from poc_agent.config import Settings
+from poc_agent.ledger import Ledger
+from poc_agent.pricing import (
+    TokenUsage,
+    UnknownModelError,
+    cost_usd,
+    estimate_next_call_usd,
+    format_usd,
+    lookup_rates,
+)
+from poc_agent.tracing import attach_call_cost
+
+
+class CostCeilingError(RuntimeError):
+    """The next model call could cross a stop threshold. The process should exit non-zero."""
+
+    def __init__(self, message: str, *, alert_path: Path) -> None:
+        super().__init__(message)
+        self.alert_path = alert_path
+
+
+@dataclass(frozen=True)
+class RecordedCall:
+    """A model call after it has been priced and stored."""
+
+    cost_usd: Decimal
+    estimated: bool
+    model: str
+    langsmith_run_id: str | None
+
+
+class CostGuard:
+    """Ceiling, warning line, and per-run cap for one invocation."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        ledger: Ledger,
+        thread_id: str,
+        invocation_id: str,
+    ) -> None:
+        self.settings = settings
+        self.ledger = ledger
+        self.thread_id = thread_id
+        self.invocation_id = invocation_id
+        self.run_spent = Decimal(0)
+        self._warned = False
+        self.last_langsmith_run_id: str | None = None
+
+    @property
+    def ceiling(self) -> Decimal:
+        return self.settings.cost_ceiling_usd
+
+    @property
+    def stop_at(self) -> Decimal:
+        return self.ceiling * self.settings.stop_ratio
+
+    @property
+    def warn_at(self) -> Decimal:
+        return self.ceiling * self.settings.warn_ratio
+
+    def check_before_model_call(self, model_id: str) -> None:
+        """Refuse the next call when it could cross the stop line or the run cap.
+
+        Raises:
+            CostCeilingError: Spend is already at the stop line, or this call's
+                estimate would reach it, or the estimate would reach the per-run cap.
+            UnknownModelError: ``model_id`` is not in the price table.
+        """
+        lookup_rates(model_id)
+        estimate = estimate_next_call_usd(model_id)
+        spent = self.ledger.total_usd()
+        projected = spent + estimate
+        run_projected = self.run_spent + estimate
+        if spent >= self.stop_at or projected >= self.stop_at:
+            reason = (
+                f"The next model call is estimated at {format_usd(estimate)} USD "
+                "and could cross the stop threshold. The run was stopped before that call."
+            )
+            self._alert("stop", spent=spent, estimate=estimate, reason=reason)
+        if run_projected >= self.settings.run_cost_cap_usd:
+            reason = (
+                f"This run's cap is {format_usd(self.settings.run_cost_cap_usd)} USD. "
+                f"The next model call is estimated at {format_usd(estimate)} USD and could "
+                "cross the cap. The run was stopped before that call."
+            )
+            self._alert("stop", spent=spent, estimate=estimate, reason=reason)
+        if spent >= self.warn_at and not self._warned:
+            reason = "Spend has reached the warning threshold. The call is still allowed."
+            self._alert("warn", spent=spent, estimate=estimate, reason=reason)
+            self._warned = True
+
+    def record_model_call(
+        self,
+        *,
+        configured_model: str,
+        response_model: str | None,
+        usage: TokenUsage | None,
+    ) -> RecordedCall:
+        """Price a finished call, store it, and attach the cost to LangSmith when tracing is on."""
+        estimated = usage is None
+        priced_model = response_model or configured_model
+        if usage is None:
+            usage = TokenUsage(
+                input_tokens=0,
+                output_tokens=0,
+            )
+            # Missing usage would otherwise record $0. Bill the pre-call estimate
+            # so the ledger cannot fall behind a call the provider may have charged.
+            amount = estimate_next_call_usd(configured_model)
+            priced_model = configured_model
+        else:
+            try:
+                lookup_rates(priced_model)
+            except UnknownModelError:
+                priced_model = configured_model
+                estimated = True
+            amount = cost_usd(priced_model, usage)
+        run_id = attach_call_cost(cost=amount, model_id=priced_model)
+        if run_id is not None:
+            self.last_langsmith_run_id = run_id
+        self.ledger.record_call(
+            thread_id=self.thread_id,
+            invocation_id=self.invocation_id,
+            model=priced_model,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=usage.cache_read_tokens,
+            cache_write_5m_tokens=usage.cache_write_5m_tokens,
+            cache_write_1h_tokens=usage.cache_write_1h_tokens,
+            cache_write_other_tokens=usage.cache_write_other_tokens,
+            cost_usd=amount,
+            estimated=estimated,
+            langsmith_run_id=run_id,
+        )
+        self.run_spent += amount
+        return RecordedCall(
+            cost_usd=amount,
+            estimated=estimated,
+            model=priced_model,
+            langsmith_run_id=run_id,
+        )
+
+    def _alert(self, level: str, *, spent: Decimal, estimate: Decimal, reason: str) -> None:
+        message = (
+            f"COST ALERT ({level}): spent {format_usd(spent)} USD of "
+            f"{format_usd(self.ceiling)} USD ceiling "
+            f"(warn at {format_usd(self.warn_at)}, stop at {format_usd(self.stop_at)}). "
+            f"{reason}"
+        )
+        path = _write_alert_file(
+            self.settings.data_dir,
+            level=level,
+            message=message,
+            spent=spent,
+            ceiling=self.ceiling,
+            stop_at=self.stop_at,
+            warn_at=self.warn_at,
+            estimate=estimate,
+            thread_id=self.thread_id,
+        )
+        self.ledger.record_alert(
+            level=level,
+            spent_usd=spent,
+            ceiling_usd=self.ceiling,
+            message=message,
+            thread_id=self.thread_id,
+            path=str(path),
+        )
+        print(message, file=sys.stderr)
+        print(f"COST ALERT file: {path}", file=sys.stderr)
+        if level == "stop":
+            raise CostCeilingError(message, alert_path=path)
+
+
+def _write_alert_file(
+    data_dir: Path,
+    *,
+    level: str,
+    message: str,
+    spent: Decimal,
+    ceiling: Decimal,
+    stop_at: Decimal,
+    warn_at: Decimal,
+    estimate: Decimal,
+    thread_id: str,
+) -> Path:
+    alerts = data_dir / "alerts"
+    alerts.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    payload = {
+        "level": level,
+        "created_at": datetime.now(UTC).isoformat(),
+        "spent_usd": format_usd(spent),
+        "ceiling_usd": format_usd(ceiling),
+        "warn_usd": format_usd(warn_at),
+        "stop_usd": format_usd(stop_at),
+        "estimate_usd": format_usd(estimate),
+        "thread_id": thread_id,
+        "message": message,
+    }
+    text = json.dumps(payload, indent=2) + "\n"
+    path = alerts / f"{stamp}-{level}.json"
+    path.write_text(text, encoding="utf-8")
+    (alerts / "latest.json").write_text(text, encoding="utf-8")
+    return path
+
+
+def cost_report(settings: Settings, ledger: Ledger) -> str:
+    """Text report of spend versus the ceiling, for ``poc-agent cost``."""
+    spent = ledger.total_usd()
+    ceiling = settings.cost_ceiling_usd
+    stop_at = ceiling * settings.stop_ratio
+    warn_at = ceiling * settings.warn_ratio
+    remaining = ceiling - spent
+    if spent >= stop_at:
+        status = "stop"
+    elif spent >= warn_at:
+        status = "warn"
+    else:
+        status = "ok"
+    alert = ledger.latest_alert()
+    reconciliation = ledger.latest_reconciliation()
+    lines = [
+        f"spent_usd={format_usd(spent)}",
+        f"ceiling_usd={format_usd(ceiling)}",
+        f"remaining_usd={format_usd(remaining)}",
+        f"warn_usd={format_usd(warn_at)}",
+        f"stop_usd={format_usd(stop_at)}",
+        f"run_cap_usd={format_usd(settings.run_cost_cap_usd)}",
+        f"calls={ledger.call_count()}",
+        f"status={status}",
+        f"latest_alert={alert.path if alert else 'none'}",
+        f"latest_reconciliation={reconciliation.status if reconciliation else 'none'}",
+    ]
+    return "\n".join(lines) + "\n"

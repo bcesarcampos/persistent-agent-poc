@@ -13,6 +13,9 @@ dependencies = [
     "langsmith==0.16.12",
 ]
 
+[project.scripts]
+poc-agent = "poc_agent.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
@@ -43,3 +46,4 @@ src = ["src", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -p no:langsmith_plugin"
+pythonpath = ["."]
