@@ -47,19 +47,19 @@ The owner runs one command and reads: spend for each invocation, the total again
 3. **Given** a resume evidence file with 5 passing points, **When** the report runs, **Then** the report lists 5/5 and does not claim a repeated paid step.
 4. **Given** an empty ledger, **When** the report runs, **Then** it prints zero spend and does not call a model.
 
-### User Story 3 - A live eval or a live LangSmith refresh needs the owner (Priority: P2)
+### User Story 3 - Bob runs one read-only LangSmith query; CI does not (Priority: P2)
 
-Anything that calls Anthropic, or that contacts LangSmith at report time or eval time, runs only after the owner approves that run. Every model call in that run goes through the existing cost guard. CI never does it.
+LangSmith numbers in the cost report come from one live read-only query. Bob, the operator, runs that query once with Bruno's `LANGSMITH_API_KEY` taken from the environment. The script reads the key from the environment only, never logs or prints it, and writes the result into the cost report. CI and pytest mock or skip that call. They do not contact LangSmith. The eval dataset is not uploaded.
 
-**Why this priority**: The constitution forbids unapproved spend and forbids secrets in CI.
+**Why this priority**: The report needs LangSmith's own figures, and CI must not receive the key or call the API.
 
-**Independent Test**: The offline suite's tests assert they do not read `ANTHROPIC_API_KEY` and do not construct a LangSmith client. There is no CI step that runs a live eval.
+**Independent Test**: `tests/test_langsmith_query.py` injects a fake client and a sentinel key. The sentinel is absent from stdout, stderr, and the written report. With the variable unset, the script exits without calling the client. `tests/test_evals.py` does not load `langsmith`.
 
 **Acceptance Scenarios**:
 
-1. **Given** CI, **When** pytest runs, **Then** it does not call Anthropic or LangSmith.
-2. **Given** the owner has not approved a live run, **When** an operator looks for a live-eval command, **Then** the default `report` and `evals` test path stay offline.
-3. **Given** the owner approves a live eval, **When** it calls the model, **Then** the call uses `claude-haiku-5-5` and the cost guard, and it stops at the 90% line.
+1. **Given** CI, **When** pytest runs, **Then** it does not call Anthropic or LangSmith. The query script is exercised with a fake client only.
+2. **Given** Bob runs the query script once with `LANGSMITH_API_KEY` set in the environment, **When** it finishes, **Then** the cost report contains the LangSmith figures and the key appears in neither the output nor the logs.
+3. **Given** the fixture directory, **When** the milestone is reviewed, **Then** the dataset is only `evals/fixtures/` and nothing uploads those files to LangSmith.
 
 ### Edge Cases
 
@@ -67,7 +67,8 @@ Anything that calls Anthropic, or that contacts LangSmith at report time or eval
 - A summary that cites a URL that was not in the fixture fails the citation grader.
 - Reuse rate with zero triggers prints `reuse_rate=unavailable` rather than dividing by zero.
 - Missing resume evidence prints `resume_results=unavailable` rather than inventing 5/5.
-- LangSmith reconciliation rows already in the ledger can be printed without a network call. A fresh API query is the live path in User Story 3.
+- Until Bob has run the query once, the report's LangSmith section says the query has not been run. It does not substitute ledger reconciliation rows for that live result.
+- The query script refuses to start when `LANGSMITH_API_KEY` is unset. It does not read the key from argv or from a committed file.
 - The ceiling printed is the configured ceiling, and configuration still rejects a ceiling above 50.
 
 ## Requirements *(mandatory)*
@@ -79,12 +80,12 @@ Anything that calls Anthropic, or that contacts LangSmith at report time or eval
 - **FR-003**: Each of the 20 cases has a baseline summary, a prompt-change summary, and a model-output-change summary, all stored in git under `evals/fixtures/`. The feed texts are stored in the fixture. Tests do not fetch them.
 - **FR-004**: Graders are: (G1) every successful feed's `source_url` appears in the summary; (G2) every URL in the summary is one of those source URLs; (G3) a declared feed error is acknowledged and that feed's absent body is not cited as a source; (G4) the summary is non-empty; (G5) each declared `must_mention` snippet appears.
 - **FR-005**: "No regression" means no grader that passed on the baseline fails on the prompt-change variant or on the model-output variant. A failure that stays a failure is not a new regression. An improvement is allowed. The negative fixture must fail G1.
-- **FR-006**: How the README's "2 prompt or model changes" is counted is [NEEDS CLARIFICATION: this spec uses one prompt-fixture change and one model-output-fixture change. Confirm if the owner wants any two changes, two prompt changes, or two model changes instead.]
+- **FR-006**: The two changes in the no-regression criterion are one prompt change and one model-output change. Each of the 20 cases has those two variants beside the baseline.
 - **FR-007**: The model-output variant is a committed fixture. It is not a live call to a non-allowlisted model. A live model swap still requires an owner-approved allowlist change (constitution: Haiku 5.5 only).
-- **FR-008**: `poc-agent report` prints per-invocation spend, total spend, ceiling, remaining, warn and stop lines, reuse rate from `schedule_triggers`, and resume results. It does not call a model.
+- **FR-008**: `poc-agent report` prints per-invocation spend, total spend, ceiling, remaining, warn and stop lines, reuse rate from `schedule_triggers`, resume results, and the LangSmith figures written by the query script. The report command itself does not call a model and does not call LangSmith.
 - **FR-009**: Resume results come from `data/resume_results.json` written by `tests/test_resume.py` (gitignored, under `POC_DATA_DIR`). When the file is absent the report says unavailable. The committed proof remains the pytest file and, in PR5, the quoted CI result.
-- **FR-010**: Whether the LangSmith column is only the ledger's stored reconciliation rows, or the report must call the LangSmith API, is [NEEDS CLARIFICATION: a stored-row report is offline and matches the ledger as source of truth. An API query at report time needs `LANGSMITH_API_KEY`, is not run in CI, and needs the owner's approval.]
-- **FR-011**: Whether PR4 uploads the fixtures to a LangSmith dataset is [NEEDS CLARIFICATION: the README names a LangSmith dataset. An upload is an external write and needs the owner's approval and `LANGSMITH_API_KEY`. The offline suite's dataset is the fixture directory either way.]
+- **FR-010**: LangSmith numbers in the cost report come from one live read-only LangSmith query. Bob, the operator, runs it once. The script reads Bruno's `LANGSMITH_API_KEY` from the environment only, never logs or prints the key, and writes the result into the report. CI must not call LangSmith. Tests mock the client or skip the live call.
+- **FR-011**: The eval dataset lives in the repo under `evals/fixtures/` only. This milestone does not upload it to LangSmith.
 - **FR-012**: A live eval run is a separate, owner-approved invocation. It uses the cost guard and Haiku 5.5. It is not a pytest test and not a CI job.
 - **FR-013**: `poc-agent cost` keeps its current fields so PR2 tests stay valid. `poc-agent report` is the new command and includes those facts plus reuse and resume.
 
@@ -92,7 +93,8 @@ Anything that calls Anthropic, or that contacts LangSmith at report time or eval
 
 - **Eval case**: id, feed texts, feed errors, `must_mention` snippets, baseline summary, prompt-variant summary, model-variant summary.
 - **Grade**: pass or fail per grader per summary.
-- **Cost report**: text on stdout from the ledger and local evidence files.
+- **Cost report**: text on stdout from the ledger, local evidence files, and the LangSmith result Bob's one query wrote.
+- **LangSmith query result**: the read-only figures written once by `scripts/langsmith_cost_query.py`. The API key is not part of the result.
 - **Reuse rate**: reused triggers divided by trigger rows from `schedule_triggers`.
 - **Resume evidence**: five named points with pass/fail, written by the resume tests into `data/resume_results.json`.
 
@@ -110,7 +112,7 @@ Anything that calls Anthropic, or that contacts LangSmith at report time or eval
 - Filling the decision report (`specs/005-decision-report`), other than producing the artifacts it will quote.
 - Any change to cto-os.
 - Calling Sonnet, Opus, Fable, or any id outside the Haiku 5.5 allowlist.
-- A live eval or a LangSmith upload inside CI.
+- A live eval or a LangSmith upload, in CI or as a dataset sync. The only LangSmith call in this milestone is Bob's one read-only query, and CI does not make it.
 - Rewriting the scheduler or the checkpointer.
 - Raising the ceiling or weakening the guard.
 - A hosted eval service.
@@ -120,5 +122,5 @@ Anything that calls Anthropic, or that contacts LangSmith at report time or eval
 - 20 cases is inside the README's 15–30 range. FR-002 states that count so implementation does not pick another number inside the range.
 - "Model change" in the offline suite is a second summary fixture labeled with a model id. It does not call that model.
 - The prompt change is a second instructions text stored on the case, not an edit to `instructions.md` required for the grader (the implementation may also show the two texts in `evals/prompts/`). The grader scores summaries, not the prompt file itself.
-- Stored LangSmith reconciliation rows may be printed as "last reconciled LangSmith cost" without resolving FR-010. The report must label them as stored rows, not as a live query, until FR-010 is answered.
-- This milestone does not upload a dataset until FR-011 is answered. Local fixtures are enough for the offline acceptance tests.
+- Ledger reconciliation rows stay in the ledger for the guard. They are not the LangSmith numbers in this report. Those numbers are the one query Bob runs.
+- The local ledger remains the source of truth for the cost guard. The query does not move the guard.

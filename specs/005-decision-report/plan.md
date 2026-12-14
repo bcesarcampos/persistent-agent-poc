@@ -6,7 +6,7 @@
 
 ## Summary
 
-After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test results and from one offline `poc-agent report` run against the local ledger the owner already has (or against an empty ledger if no live run exists). Add one pytest that checks the report's shape. Do not call a model to produce the prose. Do not touch cto-os.
+After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test results, from `poc-agent report`, and from the LangSmith query result if Bob has run it. Add one pytest that checks the report's shape. Write a go or no-go for each pattern and an overall call. Overall `go` is allowed only when Bruno has approved at least one live run and the quoted total is under US$50. Do not call a model to produce the prose. Do not touch cto-os.
 
 ## Technical Context
 
@@ -38,7 +38,7 @@ After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test res
 - Guard and Haiku: unchanged. No new call is added to make the report look better.
 - Delivery: this is implementation PR5, after PR4. Owner merges. Due date 30 December 2026 is the document's stated date, not a reason to skip CI.
 
-FR-006 and FR-007 stay open. The holding rule in the spec assumptions is what the author uses if the owner has not answered: single `go` only when all five rows pass; single `no-go` if any row fails; say plainly whether a live call exists. Do not invent a per-pattern split as the official recommendation while FR-006 is open. The open question is copied into the report's follow-ups.
+Mixed results are a go or no-go per pattern plus an overall call. Overall `go` requires a live run Bruno approves and a total under US$50. If either condition is missing, write `Overall: no-go` and say which condition failed. Do not start that live run from the report task.
 
 ## Project Structure
 
@@ -78,15 +78,27 @@ Result cells are `pass (<measurement>)` or `fail (<measurement>)`.
 
 ### Recommendation section
 
-One line: `Recommendation: go` or `Recommendation: no-go`.
+One line per pattern, then the overall call:
 
-The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, local cost guard, file memory, cron-style tick, offline evals) and states that adopting it, if the recommendation is go, happens later outside this repository. This POC did not modify cto-os.
+```text
+Pattern: checkpoint and resume — go
+Pattern: scheduled reuse — go
+Pattern: file memory — no-go
+Pattern: offline evals — go
+Pattern: cost — go
+Overall: no-go
+```
+
+The example shows the shape, not a predicted result. Each line is `go` or `no-go` from the evidence row for that pattern. `Overall: go` is written only when the report also records a live run Bruno approved and a total strictly under US$50. Otherwise `Overall: no-go`.
+
+The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, local cost guard, file memory, the daily 08:00 America/Sao_Paulo tick, offline evals) and states that adopting it, if the overall call is go, happens later outside this repository. This POC did not modify cto-os.
 
 ### What the author runs
 
 1. `uv run pytest` and record the counts for the resume, schedule, and eval tests.
-2. `uv run poc-agent report` against `POC_DATA_DIR` if the owner has a local ledger. If the only ledger is empty, quote that report and say no live call was recorded.
-3. Write the markdown from those outputs. Do not fabricate a non-zero spend.
+2. `uv run poc-agent report` against `POC_DATA_DIR` if the owner has a local ledger. If the only ledger is empty, quote that report. A zero total is still under 50 and is not an overall `go`.
+3. Record whether Bruno approved a live run. If he did not, the overall call is `no-go`. Do not start a live run while writing the report.
+4. Write the markdown from those outputs. Do not fabricate a non-zero spend or an approved live run.
 
 ### Test
 
@@ -95,7 +107,8 @@ The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, 
 - file exists
 - evidence table contains the five targets
 - the evidence table has no `TBD`
-- the file contains `Recommendation: go` or `Recommendation: no-go`
+- the file contains the five `Pattern:` lines and one `Overall: go` or `Overall: no-go` line
+- if the overall line is `go`, the file also names Bruno's approved live run and a total under 50
 - the file contains `cto-os` only as the system that was not modified
 - the file does not contain `ANTHROPIC_API_KEY=` with a non-empty value (the name may appear only to say keys are absent)
 
@@ -103,8 +116,8 @@ The test does not shell out to a model.
 
 ## Complexity Tracking
 
-A holding rule for an unanswered go/no-go split is a documentation constraint, not a new subsystem. It keeps PR5 from inventing a per-pattern adoption plan the owner has not chosen.
+Per-pattern calls plus an overall call is the decision the owner asked for. The overall `go` gate (approved live run, total under US$50) stops an offline-only report from recommending adoption.
 
 ## Constitution check after design
 
-The only product change is the report and its shape test. No agent behavior, no spend, no cto-os, no secrets. Gate passes.
+The only product change is the report and its shape test. No agent behavior, no spend started by the report, no cto-os, no secrets. An overall `go` still depends on a live run Bruno approves under the existing ceiling. Gate passes. The constitution does not need an amendment.

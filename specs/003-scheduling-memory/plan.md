@@ -40,7 +40,9 @@ No new third-party dependency. No GitHub Actions changes. No live network in tes
 - Guard: the reuse branch returns before `build_agent`. The paid branch calls `run_thread`, which already checks the guard. Do not call `ChatAnthropic` from the new module.
 - Haiku-only: no new model id. The scripted model in tests is not an allowlist change.
 - Delivery: this is implementation PR3 only, after this spec PR merges. Owner merges. CI workflow files are untouched, so no scheduled workflow is added.
-- Open questions in spec FR-011, FR-012, and FR-013 stay unresolved until the owner answers. Implementation of those three behaviors waits. Hashing, reuse on a full match, memory storage, and the 5/5 ledger tests do not depend on the cadence, the wording of "already reported", or the fetch-failure policy beyond this: until FR-013 is answered, a failed fetch must not call the model (skip the paid path and record the tick as not reused and not paid). That is the safe default that cannot spend money. If the owner chooses a different policy, the paid or reuse behavior changes in a follow-up; the default is recorded here so the implementation is not blocked on a guess that spends money.
+- Cadence (FR-011): once a day at 08:00 America/Sao_Paulo (BRT), cron `0 8 * * *` with `CRON_TZ=America/Sao_Paulo`. The CLI runs one tick; it does not sleep until 08:00.
+- Already reported (FR-012): omit the source from the new summary. Do not add a "previously reported" marker. Keep the URL in file memory.
+- Failed fetch (FR-013): skip the model, log the failure, leave the snapshot unchanged, retry on the next scheduled run. Do not treat the failure as a change and do not record a reuse.
 
 ## Project Structure
 
@@ -77,12 +79,11 @@ tests/test_resume.py         # 5 interruption points (new)
 ### Change detection
 
 1. For each id in `PUBLIC_FEEDS`, call `fetch_feed(feed_id, opener=opener)`.
-2. Digest `hashlib.sha256(text.encode("utf-8")).hexdigest()`.
-3. Load the last snapshot for `research-watcher` from `schedule_triggers` (the latest row that stored a hash map and a summary path).
-4. If a snapshot exists and every feed id matches, set `reused=1`, do not import or call the model, return the previous `output_path`.
-5. Otherwise call `run_thread` with the existing settings, thread id, and opener. Then write memory and a trigger row with `reused=0`.
-
-Until FR-013 is answered, if any `fetch_feed` raises or returns a tool error string the current tool uses (`Error: ...`), do not call the model. Record the trigger with `reused=0` and `paid=0` so it cannot be counted as a successful reuse. The 90% fixture uses successful identical bodies, so this branch is not what produces the 90% number.
+2. If any `fetch_feed` raises or returns the tool error string (`Error: ...`), stop before hashing that failure as content and before the model. Append a local failure line under `data/schedule.log` (gitignored with `data/`) naming the feed id and the error text, not a secret. Record the trigger with `reused=0`, `paid=0`, and `detail` set to the same failure. Do not update the stored snapshot. The next `schedule --once` retries the fetch. This tick is not a content change and is not a reuse. The 90% fixture uses successful identical bodies, so this branch is not what produces the 90% number.
+3. When every feed loaded, digest `hashlib.sha256(text.encode("utf-8")).hexdigest()` for each returned string.
+4. Load the last snapshot for `research-watcher` from `schedule_triggers` (the latest row that stored a hash map and a summary path).
+5. If a snapshot exists and every feed id matches, set `reused=1`, do not import or call the model, return the previous `output_path`.
+6. Otherwise call `run_thread` with the existing settings, thread id, and opener. Then write memory and a trigger row with `reused=0` and `paid=1`.
 
 ### Ledger table
 
@@ -103,9 +104,7 @@ Add to the existing ledger database, created with `CREATE TABLE IF NOT EXISTS` b
 - `summary`: the answer string
 - `output_path`
 
-The harness appends one object after a paid run. A later paid `run_thread` prepends a system or user note that lists `source_urls` already stored, so the scripted model can observe them. The note is local string assembly. It is not a new tool.
-
-FR-012 decides whether the instructions tell the model to omit those URLs or to mark them as already reported. Until that is answered, the memory file and the note still include the URLs. The note says they were reported before and does not prescribe omission versus inclusion beyond quoting the URLs.
+The harness appends one object after a paid run. A later paid run tells the model, in a local note, to omit every stored `source_url` from the new summary and not to label those URLs as previously reported. After the model returns, the harness deletes those URLs from the summary text it writes, so a scripted answer that repeats an old URL still produces a report that omits it. The memory file keeps the URL. The note is local string assembly. It is not a new tool.
 
 ### Resume points
 
@@ -117,7 +116,7 @@ Ledger check for each case: copy `calls` rows (cost string, token counts, invoca
 
 ### CLI
 
-`poc-agent schedule --once --thread <id>` runs one tick. Optional `--job` matches `run`. Do not start a loop. FR-011's cron expression is not parsed until the owner supplies one; `--once` is the whole entry point this milestone needs for cron (`cron` itself holds the cadence).
+`poc-agent schedule --once --thread <id>` runs one tick. Optional `--job` matches `run`. Do not start a loop. `schedule.py` defines `SCHEDULE_TZ = "America/Sao_Paulo"` and `SCHEDULE_CRON = "0 8 * * *"`. The owner's crontab is `CRON_TZ=America/Sao_Paulo` and `0 8 * * *` invoking that `--once` command. Tests assert the two constants. They do not wait until 08:00.
 
 ### CI
 
@@ -127,8 +126,8 @@ Do not edit `.github/workflows/ci.yml`. If someone later proposes a scheduled wo
 
 File memory instead of a LangGraph store: the README already says file memory under `data/`, and a store would be a new subsystem the constitution's single-package POC does not need. The checkpoint remains SQLite.
 
-Skipping the model when a fetch fails, until FR-013 is answered: a paid call on an unknown body can spend money the owner has not approved. Skipping spends nothing. The 90% test does not use this branch.
+Skipping the model when a fetch fails is the owner's rule: log it, keep the old snapshot, and retry the next day at 08:00 America/Sao_Paulo. The 90% test does not use this branch.
 
 ## Constitution check after design
 
-The paid path is `run_thread`. The reuse path has no model call. Tests use fakes. No workflow file changes. No secret names added. Haiku allowlist untouched. Gate passes for everything except the three marked clarifications, which are isolated above.
+The paid path is `run_thread`. The reuse path and the failed-fetch path have no model call. Already-reported URLs are omitted from the new summary and stay in local memory. The daily run is local cron, not a GitHub Actions schedule. Tests use fakes. No workflow file changes. No secret names added. Haiku allowlist untouched. Gate passes.

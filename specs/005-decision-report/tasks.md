@@ -8,7 +8,7 @@
 
 ## Phase 1: Failing shape test
 
-- [ ] T001 Write `tests/test_decision_report.py` so it fails on the current placeholder: require the five targets, forbid `TBD` in the evidence table, and require `Recommendation: go` or `Recommendation: no-go`
+- [ ] T001 Write `tests/test_decision_report.py` so it fails on the current placeholder: require the five targets, forbid `TBD` in the evidence table, require a go or no-go for each of the five patterns, and require one `Overall:` line
 - [ ] T002 Extend that test to fail if the file contains a non-empty `ANTHROPIC_API_KEY=` or `LANGSMITH_API_KEY=` assignment
 - [ ] T003 Extend that test to read the repo tree and fail if a path named `cto-os` was added, or if `pyproject.toml` gained a cto-os dependency. The test only checks this repository
 
@@ -24,13 +24,13 @@
 
 ## Phase 3: User Story 2 - Recommendation (Priority: P1)
 
-**Goal**: One go/no-go line. No cto-os change.
+**Goal**: A go or no-go per pattern, plus an overall call. No cto-os change.
 
-**Independent Test**: T001 sees the recommendation line. T003 sees no cto-os path.
+**Independent Test**: T001 sees five pattern lines and one overall line. T003 sees no cto-os path.
 
-- [ ] T007 [US2] Set `Recommendation: go` only if all five rows pass. Otherwise set `Recommendation: no-go`. State that this is the holding rule while spec FR-006 is open, and copy FR-006 into Follow-ups
-- [ ] T008 [US2] State whether a live call was recorded. Copy spec FR-007 into Follow-ups as open. Do not start a live call to change the recommendation
-- [ ] T009 [US2] Write that cto-os was not modified and that a `go` would be carried out later, outside this repository
+- [ ] T007 [US2] Write `Pattern:` go or no-go for checkpoint and resume, scheduled reuse, file memory, offline evals, and cost, from the evidence rows. Mixed rows stay mixed; do not collapse them into a single line
+- [ ] T008 [US2] Write `Overall: go` only when the report records a live run Bruno approved and a total strictly under US$50. Otherwise write `Overall: no-go` and name the missing condition. Do not start a live call from this task
+- [ ] T009 [US2] Write that cto-os was not modified and that an overall `go` would be carried out later, outside this repository
 
 ## Phase 4: Regression
 
@@ -53,7 +53,7 @@
 1. Land the failing test.
 2. Collect pytest and `poc-agent report` output.
 3. Fill the markdown from that output only.
-4. Apply the holding rule for the recommendation.
+4. Write the per-pattern calls and the overall call. Overall `go` needs Bruno's approved live run and a total under US$50.
 5. Full pytest. Stop. Do not open cto-os.
 
 ## Notes

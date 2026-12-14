@@ -37,19 +37,20 @@
 - [ ] T007 [P] [US1] Write a failing test: a reuse tick does not increase `Ledger.call_count()`, and the model factory is not called
 - [ ] T008 [US1] Implement `tick` in `src/poc_agent/schedule.py`: compare hashes, reuse or call `run_thread`, record the trigger. T005–T007 pass
 - [ ] T009 [US1] Add `poc-agent schedule --once --thread` in `src/poc_agent/cli.py`. A CLI test in `tests/test_schedule.py` asserts exit 0 and `reused=true` on the second invocation with a fake model injected the same way `tests/test_cli.py` injects one
-- [ ] T010 [US1] Write a failing test, then implement the safe fetch-failure path from the plan: a failed `fetch_feed` records `reused=0`, `paid=0`, and does not call the model. Note in the test docstring that FR-013 can replace this policy
+- [ ] T010 [US1] Write a failing test, then implement the fetch-failure path: a failed `fetch_feed` records `reused=0` and `paid=0`, does not call the model, writes a local failure log under `data/schedule.log`, leaves the previous snapshot unchanged, and is not a reuse. A later tick with a successful opener may fetch again
+- [ ] T020 [US1] Set `SCHEDULE_TZ = "America/Sao_Paulo"` and `SCHEDULE_CRON = "0 8 * * *"` in `src/poc_agent/schedule.py`. Test both constants. Document the local crontab (`CRON_TZ=America/Sao_Paulo`, `0 8 * * *`, `poc-agent schedule --once`) in `scripts/README.md`. Do not add a GitHub Actions `schedule:`. Tests do not sleep until 08:00
 
 **Checkpoint**: The 10-trigger test shows a reuse rate of at least 0.90. Unchanged ticks after the first never call the model.
 
 ## Phase 4: User Story 3 - File memory across threads (Priority: P2)
 
-**Goal**: A later thread can see source URLs already reported. The model gains no write tool.
+**Goal**: Memory stores reported source URLs. A later summary omits them and does not mark them as previously reported. The model gains no write tool.
 
 **Independent Test**: `tests/test_memory.py` with two thread ids and the fake opener.
 
 - [ ] T011 [US3] Write a failing test that a paid tick creates `data/memory/reported.json` with `source_urls`, feed hashes, summary, and `thread_id`
-- [ ] T012 [US3] Write a failing test that a second thread's scripted-model input contains the first thread's source URLs, and that offered tools are still only `read_public_feed`
-- [ ] T013 [US3] Implement `src/poc_agent/memory.py` and call it from the paid path in `src/poc_agent/agent.py` (after `run_thread` returns, before the process exits). The note appended for a later thread lists stored URLs and says they were reported before. Do not resolve FR-012 by dropping or rewriting the summary
+- [ ] T012 [US3] Write a failing test that a second thread's written summary omits the first thread's source URLs and does not contain "previously reported", while `reported.json` still lists those URLs. Offered tools are still only `read_public_feed`
+- [ ] T013 [US3] Implement `src/poc_agent/memory.py` and call it from the paid path in `src/poc_agent/agent.py` (after `run_thread` returns, before the process exits). The note tells the model to omit stored URLs. The harness then strips those URLs from the summary it writes and does not insert a previously-reported label
 - [ ] T014 [US3] Assert the memory path is under `POC_DATA_DIR` and that `data/` remains gitignored (extend `tests/test_memory.py`, do not weaken `tests/test_smoke.py`)
 
 ## Phase 5: User Story 4 - Five resume points (Priority: P1)
@@ -96,9 +97,7 @@
 3. Failing reuse tests, then `tick` and the CLI.
 4. Failing memory tests, then the JSON file.
 5. Failing resume tests, then wire them to the existing checkpointer.
-6. Full pytest. Do not add a GitHub Actions schedule.
-
-FR-011 (the owner's cron cadence and timezone) is not a code task: `--once` is what cron calls. Do not invent a default expression.
+6. Full pytest. Do not add a GitHub Actions schedule. The daily 08:00 America/Sao_Paulo cadence is the local crontab in T020.
 
 ## Notes
 

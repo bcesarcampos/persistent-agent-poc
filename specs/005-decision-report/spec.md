@@ -32,22 +32,24 @@ On 30 December 2026 the owner opens `docs/decision-report.md` and sees every REA
 
 ### User Story 2 - A go/no-go recommendation on the stack for cto-os (Priority: P1)
 
-The report ends with a recommendation on whether the owner should adopt this stack (Deep Agents, LangGraph SQLite checkpointer, the local guard, file memory, offline evals) when later work happens in cto-os. The recommendation does not include a patch, a link that writes to cto-os, or an edit outside this repository.
+The report gives a go or no-go for each pattern, plus an overall call on whether to adopt the stack for cto-os later. The patterns are checkpoint and resume, scheduled reuse, file memory, offline evals, and cost. An overall `go` requires at least one live run that Bruno approves, and the observed total must be under the US$50 ceiling. The recommendation does not include a patch, a link that writes to cto-os, or an edit outside this repository.
 
 **Why this priority**: The README says the patterns may later inform cto-os, and that this repository must never touch cto-os.
 
-**Independent Test**: The report contains the literal recommendation `go` or `no-go`, a short reason tied to the five rows, and the sentence that this POC did not modify cto-os. `tests/test_decision_report.py` asserts those strings. A repo search in that test asserts this pull request's diff does not add a cto-os path or dependency.
+**Independent Test**: The report contains one `go` or `no-go` line per pattern, one `Overall:` line, and the sentence that this POC did not modify cto-os. `tests/test_decision_report.py` asserts those strings. If the report's overall line is `go`, the same file must state that Bruno approved a live run and that the quoted total is under 50. A repo search in that test asserts this pull request's diff does not add a cto-os path or dependency.
 
 **Acceptance Scenarios**:
 
-1. **Given** the finished report, **When** the owner reads the decision, **Then** it is `go` or `no-go` and it names the stack being judged.
-2. **Given** the repository after the PR, **When** a reviewer looks for cto-os edits, **Then** there are none.
-3. **Given** the report's follow-ups, **When** they mention cto-os, **Then** they are notes for a later, separate effort, not tasks performed here.
+1. **Given** mixed pattern results, **When** the owner reads the decision, **Then** each pattern has its own `go` or `no-go` and there is a separate overall call.
+2. **Given** no live run Bruno has approved, or a total that is not under US$50, **When** the overall line is written, **Then** it is `no-go`.
+3. **Given** the repository after the PR, **When** a reviewer looks for cto-os edits, **Then** there are none.
+4. **Given** the report's follow-ups, **When** they mention cto-os, **Then** they are notes for a later, separate effort, not tasks performed here.
 
 ### Edge Cases
 
 - If a criterion failed, the result cell says `fail` and includes the count (for example `4/5` or `8/10`). The report must not leave the cell blank to soften a miss.
-- If the ledger total is 0 because no live call was made, the spend row says the observed total is 0 and that 0 is under 50. It also says whether any live call happened.
+- If the ledger total is 0 because no live call was made, the spend row says the observed total is 0 and that 0 is under 50. The overall recommendation is still `no-go` until Bruno approves a live run.
+- A pattern may be `go` while the overall call is `no-go`, and the reverse is not allowed for the overall line when the live-run or ceiling condition fails.
 - The report must not paste API keys, `.env` values, or raw request headers.
 - The due date is 30 December 2026. The report states that date and the git revision it describes.
 
@@ -59,17 +61,18 @@ The report ends with a recommendation on whether the owner should adopt this sta
 - **FR-002**: The five evidence rows are exactly the README success criteria: resume 5/5 without redoing paid steps; scheduled reuse at least 90% of test triggers; no eval regression across 2 prompt or model changes; total spend under US$50; zero external writes.
 - **FR-003**: Each row names the test file or report excerpt that supports it and the measured result.
 - **FR-004**: The cost section lists the observed total and the ceiling of 50. The observed total is the ledger total from `poc-agent report` at the time of the report, quoted as text. The SQLite file is not committed.
-- **FR-005**: The decision is a go/no-go recommendation on adopting the stack for cto-os later. It is not an implementation in cto-os.
-- **FR-006**: If some criteria pass and some fail, the recommendation shape is [NEEDS CLARIFICATION: a single no-go, or a per-pattern go/no-go that can adopt checkpointing while rejecting another pattern?]
-- **FR-007**: Whether `go` requires at least one owner-approved live run is [NEEDS CLARIFICATION: offline evidence plus a ledger total under US$50, including a total of zero, meets the written spend criterion. The owner may still require a live sample before a go.]
-- **FR-008**: No new live model call is made solely to decorate the report. If the owner wants a live sample, that run is approved by the owner, uses the cost guard and Haiku 5.5, and is not part of CI.
+- **FR-005**: The decision is a go/no-go on adopting the stack for cto-os later. It is not an implementation in cto-os.
+- **FR-006**: Mixed results produce a go or no-go for each pattern, plus an overall call. The patterns are checkpoint and resume, scheduled reuse, file memory, offline evals, and cost.
+- **FR-007**: An overall `go` requires at least one live run that Bruno approves, and the observed total must be under the US$50 ceiling. Offline evidence alone, including a ledger total of zero, is not an overall `go`.
+- **FR-008**: The report author does not start a live model call. A live run happens only when Bruno approves it, uses the cost guard and Haiku 5.5, counts toward the US$50 total, and is not part of CI. Without that approved run, the overall call is `no-go`.
 - **FR-009**: The report records the commit it describes and the date 30 December 2026.
-- **FR-010**: A test asserts the five rows, a `go` or `no-go` line, the absence of `TBD` in the evidence table, and that the diff adds no cto-os project path.
+- **FR-010**: A test asserts the five evidence rows, a go or no-go for each pattern, an overall go or no-go, the absence of `TBD` in the evidence table, and that the diff adds no cto-os project path. If the overall line is `go`, the test also requires the report to name Bruno's approved live run and a total under 50.
 
 ### Key Entities
 
 - **Evidence row**: criterion, target, result (`pass` or `fail` plus the measurement), evidence pointer.
-- **Recommendation**: `go` or `no-go`, the stack it applies to, and the limits (read-only, US$50, Haiku 5.5, one user).
+- **Pattern call**: `go` or `no-go` for one of the five patterns.
+- **Overall call**: `go` or `no-go` for the stack. `go` is allowed only after a Bruno-approved live run and only when total spend is under US$50.
 - **Observed spend**: decimal USD from the ledger, not a guess.
 
 ## Success Criteria *(mandatory)*
@@ -77,7 +80,7 @@ The report ends with a recommendation on whether the owner should adopt this sta
 ### Measurable Outcomes
 
 - **SC-001**: The evidence table has 5 filled rows and zero `TBD` result cells.
-- **SC-002**: The recommendation line is `go` or `no-go`.
+- **SC-002**: The report has five pattern calls and one overall call. An overall `go` appears only together with a Bruno-approved live run and a total under US$50.
 - **SC-003**: The implementation PR does not modify cto-os and does not add a dependency on it.
 - **SC-004**: `tests/test_decision_report.py` passes offline.
 
@@ -93,6 +96,5 @@ The report ends with a recommendation on whether the owner should adopt this sta
 ## Assumptions
 
 - "The stack" means Deep Agents, the LangGraph SQLite checkpointer, the local cost guard and ledger, file memory under `data/`, the cron-style tick, and the offline evals. It does not mean a hosted product.
-- A `go` means the owner may carry those patterns into cto-os in later work that is not this POC. It is not permission for this repository to write to cto-os.
-- Until FR-006 is answered, the implementation PR still includes one recommendation line. If the owner has not answered, the report uses a single `no-go` when any criterion fails and a single `go` only when all five pass, and it repeats FR-006 as an open note so a per-pattern split is not invented as the decision. That holding rule is also written in the plan.
-- Until FR-007 is answered, a zero ledger does not by itself block filling the spend row (the row can say pass on "under US$50" and "no live call recorded"). It must not be written as `go` if the owner has said a live sample is required. If the owner has not said, the recommendation follows the holding rule in the previous assumption and the report states that no live call was recorded.
+- An overall `go` means Bruno may carry the stack into cto-os in later work that is not this POC. It is not permission for this repository to write to cto-os. A per-pattern `go` does not by itself authorize that later work; the overall call does.
+- The spend row can still say the observed total is under 50 when the total is 0. That row is not the overall call. Overall `go` still needs Bruno's approved live run.

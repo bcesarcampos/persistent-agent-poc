@@ -20,7 +20,7 @@
 - [ ] T003 [US1] Write a failing test that loads `evals/fixtures/case-*.json`, requires exactly 20 files, and fails if any baseline-passing grader fails on `prompt_variant` or `model_variant`
 - [ ] T004 [US1] Write a failing test that `evals/fixtures/negative-missing-url.json` fails G1 and is not part of the 20
 - [ ] T005 [US1] Add `evals/prompts/baseline.md` and `evals/prompts/variant.md` and the 20 fixture files plus the negative fixture so T003 and T004 pass. Summaries are written by hand to satisfy the graders. Do not generate them with a model
-- [ ] T006 [US1] Record the variant rule in the test docstring: one prompt fixture and one model-output fixture, and point at spec FR-006 as unresolved if the owner wanted a different pair
+- [ ] T006 [US1] Record in the test docstring that the two changes are one prompt change and one model-output change, matching spec FR-006
 
 **Checkpoint**: The regression test fails if a variant drops a source URL. The negative fixture proves G1 can fail.
 
@@ -33,17 +33,17 @@
 - [ ] T007 [US2] Write a failing test: two invocation ids with known decimal costs appear as separate lines and the total matches `Ledger.total_usd()`
 - [ ] T008 [US2] Write a failing test: 1 paid and 9 reused `schedule_triggers` rows print `reuse_rate=9/10`
 - [ ] T009 [US2] Write a failing test: zero triggers print `reuse_rate=unavailable`; a missing resume file prints `resume_results=unavailable`; a five-point file with `repeated_paid_steps` 0 prints 5 passing points
-- [ ] T010 [US2] Write a failing test: the report includes the latest stored reconciliation labeled `source=ledger` and does not construct a LangSmith client (FR-010 remains open)
+- [ ] T010 [US2] Write a failing test: with `data/langsmith_cost.json` present, the report prints those figures as `source=langsmith_query`; with the file absent, it prints `langsmith=not_queried` and does not read ledger reconciliation rows as a substitute. `poc-agent report` does not construct a LangSmith client
 - [ ] T011 [US2] Implement `src/poc_agent/report.py` and `poc-agent report` in `src/poc_agent/cli.py`. Keep `poc-agent cost` output stable (`tests/test_cli.py` and `tests/test_guard.py` still pass)
 - [ ] T012 [US2] Extend `tests/test_resume.py` so a full 5/5 run writes `resume_results.json` under that test's data dir. The report test does not depend on running the resume tests first
 
 **Checkpoint**: `poc-agent report` exits 0 without a model call. Reuse math uses PR3 rows only.
 
-## Phase 4: User Story 3 - Live path stays out of CI (Priority: P2)
+## Phase 4: User Story 3 - One LangSmith query, not in CI (Priority: P2)
 
-- [ ] T013 [US3] Add a test that `evals/graders.py` and `src/poc_agent/report.py` source do not reference `ChatAnthropic` or `Client(` from LangSmith
-- [ ] T014 [US3] Update `evals/README.md` to state that a live eval needs the owner's approval, uses the existing guarded `poc-agent run`, and is not part of pytest. Do not add a live command
-- [ ] T015 [US3] Do not add a workflow `schedule:` and do not upload fixtures. Leave FR-011 unanswered in `evals/README.md` as an open question, not as an upload
+- [ ] T013 [US3] Write failing tests in `tests/test_langsmith_query.py`: a fake client records one read and the written JSON matches it; a sentinel `LANGSMITH_API_KEY` is absent from stdout, stderr, and `data/langsmith_cost.json`; an unset key exits non-zero and makes zero client calls. The tests must not call LangSmith
+- [ ] T014 [US3] Implement `scripts/langsmith_cost_query.py`. It reads `LANGSMITH_API_KEY` from the environment only, never logs or prints it, performs one read-only query, and writes `data/langsmith_cost.json` for `poc-agent report`. No dataset create or upload. Bob runs this once; CI does not
+- [ ] T015 [US3] Update `evals/README.md`: the dataset is `evals/fixtures/` only and is not uploaded to LangSmith. A live model eval still needs Bruno's approval, uses guarded `poc-agent run`, and is not part of pytest. Do not add an upload command or a GitHub Actions `schedule:`
 
 ## Phase 5: Regression
 
@@ -64,8 +64,8 @@
 1. Failing grader tests, then graders.
 2. Failing suite test, then hand-written fixtures (no model).
 3. Failing report tests, then the command.
-4. Document that live evals are owner-approved and out of CI.
-5. Full pytest. Stop. Do not upload to LangSmith and do not call Anthropic.
+4. Failing query tests, then the read-only script. CI keeps using the fake.
+5. Full pytest. Stop. Do not upload fixtures to LangSmith and do not call Anthropic. Do not print `LANGSMITH_API_KEY`.
 
 ## Notes
 
