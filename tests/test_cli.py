@@ -5,10 +5,10 @@ from __future__ import annotations
 from decimal import Decimal
 
 from langchain_core.messages import AIMessage
-from tests.fakes import ScriptedChatModel, usage
 
 from poc_agent.cli import main
 from poc_agent.ledger import Ledger
+from tests.fakes import ScriptedChatModel, usage
 
 
 def _use_data_dir(monkeypatch, tmp_path) -> None:
@@ -68,9 +68,8 @@ def test_run_rejects_an_unsafe_thread_id(tmp_path, monkeypatch, capsys) -> None:
 
 
 def test_run_thread_writes_a_local_summary(tmp_path, monkeypatch) -> None:
-    from tests.fakes import make_settings
-
     from poc_agent.agent import run_thread
+    from tests.fakes import make_settings
 
     model = ScriptedChatModel(
         responses=[
