@@ -1,0 +1,451 @@
+"""Read-only research watcher on Deep Agents, with a SQLite checkpointer.
+
+The compiled agent is offered one tool, ``read_public_feed``, which HTTP GETs
+a fixed list of public feeds. Deep Agents' built-in filesystem tools include
+writes and a shell; those are not registered. ``read_file`` still has to exist
+on the filesystem middleware because that library requires it, and a harness
+profile hides it from the model along with every mutating built-in.
+
+Checkpoint state is keyed by ``thread_id`` in a SQLite database under the data
+directory. A later ``poc-agent run --thread`` on the same id continues that
+thread instead of starting a blank conversation.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Checkpointer
+
+from poc_agent.config import Settings, validate_thread_id
+from poc_agent.feeds import Opener, build_feed_tool
+from poc_agent.guard import (
+    CostCeilingError,
+    CostGuard,
+    approximate_request_tokens,
+    approximate_text_tokens,
+)
+from poc_agent.ledger import Ledger
+from poc_agent.pricing import (
+    MAX_OUTPUT_TOKENS,
+    TokenUsage,
+    UnknownModelError,
+    ensure_model_allowed,
+    format_usd,
+)
+from poc_agent.tracing import reconcile_invocation
+
+DEFAULT_JOB = "summarize recent news on persistent AI agents with sources"
+SMOKE_PROMPT = "Reply with the single word ok."
+SMOKE_THREAD = "smoke"
+
+_HIDDEN_TOOLS = frozenset(
+    {
+        "write_file",
+        "edit_file",
+        "delete",
+        "execute",
+        "task",
+        "ls",
+        "glob",
+        "grep",
+        "read_file",
+    }
+)
+_PROFILE_READY = False
+
+
+class MissingCredentialError(RuntimeError):
+    """A live run was started without ``ANTHROPIC_API_KEY``."""
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """Local artifacts from one invocation."""
+
+    thread_id: str
+    output_path: Path
+    answer: str
+    invocation_cost_usd: str
+    total_spent_usd: str
+    reconciliation_status: str
+
+
+@dataclass(frozen=True)
+class SmokeResult:
+    """One short live completion used to verify the key and the guard."""
+
+    text: str
+    cost_usd: str
+    total_spent_usd: str
+
+
+class CostGuardMiddleware(AgentMiddleware):
+    """Check the cost guard before each model call and record the call after it."""
+
+    def __init__(self, guard: CostGuard, *, configured_model: str) -> None:
+        self.guard = guard
+        self.configured_model = configured_model
+        self.tools = []
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Any,
+    ) -> Any:
+        self._before(request)
+        response = handler(request)
+        self._record(response)
+        return response
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Any,
+    ) -> Any:
+        self._before(request)
+        response = await handler(request)
+        self._record(response)
+        return response
+
+    def _before(self, request: ModelRequest[Any]) -> None:
+        self.guard.enforce_input_cap(approximate_request_tokens(request))
+        self.guard.check_before_model_call(self.configured_model)
+
+    def _record(self, response: ModelResponse[Any] | AIMessage | Any) -> None:
+        for message in _ai_messages(response):
+            usage = _usage_from_message(message)
+            response_model = None
+            metadata = getattr(message, "response_metadata", None) or {}
+            if isinstance(metadata, dict):
+                name = metadata.get("model_name") or metadata.get("model")
+                if isinstance(name, str) and name:
+                    response_model = name
+            self.guard.record_model_call(
+                configured_model=self.configured_model,
+                response_model=response_model,
+                usage=usage,
+            )
+
+
+def build_agent(
+    *,
+    settings: Settings,
+    guard: CostGuard,
+    checkpointer: Checkpointer,
+    model: Any | None = None,
+    opener: Opener | None = None,
+    interrupt_on: dict[str, bool] | None = None,
+) -> Any:
+    """Compile the research agent.
+
+    ``model`` is a stub in tests. When it is omitted, the agent uses
+    ``ChatAnthropic`` with ``settings.anthropic_model``.
+    """
+    _allow_model(settings)
+    _install_read_only_profile()
+    if model is None:
+        model = _anthropic_model(settings)
+
+    from deepagents import FilesystemMiddleware, create_deep_agent
+    from deepagents.backends import StateBackend
+
+    backend = StateBackend()
+    # read_file is the only filesystem tool the middleware will construct.
+    # The harness profile then hides it. write_file, edit_file, delete, and
+    # execute are never constructed.
+    filesystem = FilesystemMiddleware(backend=backend, tools=["read_file"])
+    return create_deep_agent(
+        model=model,
+        tools=[build_feed_tool(opener)],
+        system_prompt=load_instructions(),
+        middleware=[filesystem, CostGuardMiddleware(guard, configured_model=settings.anthropic_model)],
+        backend=backend,
+        interrupt_on=interrupt_on,
+        checkpointer=checkpointer,
+        name="poc-research-watcher",
+    )
+
+
+def run_thread(
+    *,
+    settings: Settings,
+    thread_id: str,
+    job: str = DEFAULT_JOB,
+    model: Any | None = None,
+    opener: Opener | None = None,
+    interrupt_on: dict[str, bool] | None = None,
+) -> RunResult:
+    """Check the guard, run one turn on ``thread_id``, and write a local summary.
+
+    Raises:
+        CostCeilingError: The guard stopped the run before a model call.
+        MissingCredentialError: A live model was required and no API key is set.
+        UnknownModelError: The configured model is not in the price table.
+        ConfigError: ``thread_id`` is not a safe path component.
+    """
+    validate_thread_id(thread_id)
+    _allow_model(settings)
+    ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
+    invocation_id = uuid4().hex
+    guard = CostGuard(
+        settings=settings,
+        ledger=ledger,
+        thread_id=thread_id,
+        invocation_id=invocation_id,
+    )
+    # Stop on the ceiling before asking for a key, so an over-budget run
+    # reports the cost alert even when the key is absent.
+    guard.check_before_model_call(settings.anthropic_model)
+    if model is None and not settings.anthropic_api_key:
+        raise MissingCredentialError(
+            "ANTHROPIC_API_KEY is not set. Add it to the environment or to .env (which is gitignored)."
+        )
+    with open_checkpointer(settings.data_dir / "checkpoints.sqlite") as checkpointer:
+        agent = build_agent(
+            settings=settings,
+            guard=guard,
+            checkpointer=checkpointer,
+            model=model,
+            opener=opener,
+            interrupt_on=interrupt_on,
+        )
+        config = {
+            "configurable": {"thread_id": thread_id},
+            "recursion_limit": 50,
+        }
+        result = agent.invoke({"messages": [{"role": "user", "content": job}]}, config)
+    answer = _final_answer(result)
+    output_path = _write_output(
+        settings.data_dir,
+        thread_id=thread_id,
+        job=job,
+        answer=answer,
+        invocation_cost=guard.run_spent,
+        total_spent=ledger.total_usd(),
+    )
+    reconciliation = reconcile_invocation(
+        root_run_id=guard.langsmith_root_run_id,
+        local_cost=guard.run_spent,
+        child_run_ids=guard.langsmith_child_run_ids,
+    )
+    ledger.record_reconciliation(
+        thread_id=thread_id,
+        invocation_id=invocation_id,
+        langsmith_run_id=guard.langsmith_root_run_id,
+        local_cost_usd=reconciliation.local_cost_usd,
+        langsmith_cost_usd=reconciliation.langsmith_cost_usd,
+        status=reconciliation.status,
+        detail=reconciliation.detail,
+    )
+    return RunResult(
+        thread_id=thread_id,
+        output_path=output_path,
+        answer=answer,
+        invocation_cost_usd=format_usd(guard.run_spent),
+        total_spent_usd=format_usd(ledger.total_usd()),
+        reconciliation_status=reconciliation.status,
+    )
+
+
+@contextmanager
+def open_checkpointer(path: Path) -> Iterator[SqliteSaver]:
+    """Open a SQLite checkpointer, creating parent directories as needed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(path), check_same_thread=False)
+    try:
+        yield SqliteSaver(connection)
+    finally:
+        connection.close()
+
+
+def load_instructions() -> str:
+    """Read ``instructions.md`` from the repository root."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent / "instructions.md"
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8").strip()
+    raise FileNotFoundError("instructions.md was not found")
+
+
+def _install_read_only_profile() -> None:
+    """Hide Deep Agents' mutating tools and the general-purpose subagent.
+
+    Registered on the ``anthropic`` provider key so every Claude model used by
+    this process inherits it. Tool exclusion is not the only control: the
+    filesystem middleware is also constructed with ``tools=["read_file"]``.
+    """
+    global _PROFILE_READY
+    if _PROFILE_READY:
+        return
+    from deepagents import (
+        GeneralPurposeSubagentProfile,
+        HarnessProfile,
+        register_harness_profile,
+    )
+
+    register_harness_profile(
+        "anthropic",
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+            excluded_tools=_HIDDEN_TOOLS,
+            # Summarization calls the model on its own and would skip the cost guard.
+            excluded_middleware=frozenset({"SummarizationMiddleware"}),
+        ),
+    )
+    _PROFILE_READY = True
+
+
+def _anthropic_model(settings: Settings) -> Any:
+    from langchain_anthropic import ChatAnthropic
+
+    # Sampling params are omitted. Haiku 5.5 rejects them as a breaking API
+    # error, and langchain-anthropic 1.9.1 would still forward temperature=0
+    # in extra_body. Sonnet 5.5 raises ValueError locally for temperature != 1.
+    return ChatAnthropic(
+        model=settings.anthropic_model,
+        max_tokens=MAX_OUTPUT_TOKENS,
+        max_retries=0,
+        timeout=60,
+    )
+
+
+def smoke_call(settings: Settings) -> SmokeResult:
+    """Make one short live completion through the cost guard.
+
+    This does not run the research agent or fetch feeds. It checks the
+    allowlist and the ceiling, then asks the configured model to reply with
+    a single word. Requires ``ANTHROPIC_API_KEY``.
+    """
+    _allow_model(settings)
+    if not settings.anthropic_api_key:
+        raise MissingCredentialError(
+            "ANTHROPIC_API_KEY is not set. Add it to the environment or to .env (which is gitignored)."
+        )
+    ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
+    invocation_id = uuid4().hex
+    guard = CostGuard(
+        settings=settings,
+        ledger=ledger,
+        thread_id=SMOKE_THREAD,
+        invocation_id=invocation_id,
+    )
+    guard.enforce_input_cap(approximate_text_tokens(SMOKE_PROMPT))
+    guard.check_before_model_call(settings.anthropic_model)
+    message = _anthropic_model(settings).invoke(SMOKE_PROMPT)
+    usage = _usage_from_message(message) if isinstance(message, AIMessage) else None
+    recorded = guard.record_model_call(
+        configured_model=settings.anthropic_model,
+        response_model=None,
+        usage=usage,
+    )
+    text = message.content if isinstance(message, AIMessage) else str(message)
+    if not isinstance(text, str):
+        text = str(text)
+    return SmokeResult(
+        text=text,
+        cost_usd=format_usd(recorded.cost_usd),
+        total_spent_usd=format_usd(ledger.total_usd()),
+    )
+
+
+def _allow_model(settings: Settings) -> None:
+    ensure_model_allowed(
+        settings.anthropic_model,
+        ceiling=settings.cost_ceiling_usd,
+        stop_ratio=settings.stop_ratio,
+        max_input_tokens=settings.max_input_tokens,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
+
+
+def _ai_messages(response: Any) -> list[AIMessage]:
+    if isinstance(response, AIMessage):
+        return [response]
+    model_response = getattr(response, "model_response", None)
+    if model_response is not None:
+        response = model_response
+    result = getattr(response, "result", None)
+    if not isinstance(result, list):
+        return []
+    return [message for message in result if isinstance(message, AIMessage)]
+
+
+def _usage_from_message(message: AIMessage) -> TokenUsage | None:
+    usage = getattr(message, "usage_metadata", None)
+    if not usage:
+        return None
+    details = usage.get("input_token_details") or {}
+    return TokenUsage(
+        input_tokens=int(usage.get("input_tokens") or 0),
+        output_tokens=int(usage.get("output_tokens") or 0),
+        cache_read_tokens=int(details.get("cache_read") or 0),
+        cache_write_5m_tokens=int(details.get("ephemeral_5m_input_tokens") or 0),
+        cache_write_1h_tokens=int(details.get("ephemeral_1h_input_tokens") or 0),
+        cache_write_other_tokens=int(details.get("cache_creation") or 0),
+    )
+
+
+def _final_answer(result: dict[str, Any]) -> str:
+    messages = result.get("messages") or []
+    for message in reversed(messages):
+        if isinstance(message, AIMessage) and message.content and not message.tool_calls:
+            content = message.content
+            if isinstance(content, str):
+                return content
+            return str(content)
+    return ""
+
+
+def _write_output(
+    data_dir: Path,
+    *,
+    thread_id: str,
+    job: str,
+    answer: str,
+    invocation_cost: Any,
+    total_spent: Any,
+) -> Path:
+    from poc_agent.pricing import format_usd
+
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    directory = data_dir / "runs" / thread_id
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{stamp}.md"
+    body = (
+        f"# Research watcher\n\n"
+        f"thread_id: {thread_id}\n\n"
+        f"job: {job}\n\n"
+        f"invocation_cost_usd: {format_usd(invocation_cost)}\n\n"
+        f"total_spent_usd: {format_usd(total_spent)}\n\n"
+        f"## Answer\n\n{answer}\n"
+    )
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+__all__ = [
+    "DEFAULT_JOB",
+    "CostCeilingError",
+    "CostGuardMiddleware",
+    "MissingCredentialError",
+    "RunResult",
+    "SmokeResult",
+    "UnknownModelError",
+    "build_agent",
+    "load_instructions",
+    "open_checkpointer",
+    "run_thread",
+    "smoke_call",
+]
