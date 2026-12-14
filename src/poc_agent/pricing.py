@@ -20,10 +20,9 @@ context window.
 A trailing ``-YYYYMMDD`` snapshot suffix uses the same row as the unsuffixed
 id (``claude-haiku-5-5-20251001`` prices as ``claude-haiku-5-5``).
 
-Retired and deprecated ids (Claude 4.x and earlier point releases) are not
-listed. A live run only accepts a listed model whose worst-case single call,
-at the configured input cap and ``max_tokens``, fits in the margin between
-the stop line and the ceiling.
+This POC allowlists only ``claude-haiku-5-5`` (and a dated snapshot of that
+id). The other rows stay in the table so the prices are documented, and
+``ensure_model_allowed`` refuses them until the owner approves a code change.
 """
 
 from __future__ import annotations
@@ -37,6 +36,8 @@ PRICE_QUANTUM = Decimal("0.00000001")
 
 # Live calls set ChatAnthropic max_tokens to this, so output cannot bill more.
 MAX_OUTPUT_TOKENS = 2_048
+# The only model this POC will call. Other priced ids need owner approval.
+ALLOWED_MODEL_ID = "claude-haiku-5-5"
 
 _SNAPSHOT_SUFFIX = re.compile(r"^(?P<base>.+)-\d{8}$")
 
@@ -130,6 +131,24 @@ def format_usd(amount: Decimal) -> str:
     return f"{quantize_usd(amount):f}"
 
 
+def canonical_model_id(model_id: str) -> str:
+    """Return the table key for ``model_id``, including a dated snapshot suffix.
+
+    Raises:
+        UnknownModelError: The id is not in ``PRICES``.
+    """
+    key = model_id.strip()
+    if key in PRICES:
+        return key
+    snapshot = _SNAPSHOT_SUFFIX.match(key)
+    if snapshot is not None and snapshot.group("base") in PRICES:
+        return snapshot.group("base")
+    known = ", ".join(sorted(PRICES))
+    raise UnknownModelError(
+        f"No pinned price for model {model_id!r}. Add it to src/poc_agent/pricing.py. Known ids: {known}"
+    )
+
+
 def lookup_rates(model_id: str) -> ModelRates:
     """Return the pinned rates for ``model_id``.
 
@@ -137,19 +156,7 @@ def lookup_rates(model_id: str) -> ModelRates:
         UnknownModelError: The id is not in ``PRICES`` and is not a dated
             snapshot of an id that is.
     """
-    key = model_id.strip()
-    rates = PRICES.get(key)
-    if rates is not None:
-        return rates
-    snapshot = _SNAPSHOT_SUFFIX.match(key)
-    if snapshot is not None:
-        rates = PRICES.get(snapshot.group("base"))
-        if rates is not None:
-            return rates
-    known = ", ".join(sorted(PRICES))
-    raise UnknownModelError(
-        f"No pinned price for model {model_id!r}. Add it to src/poc_agent/pricing.py. Known ids: {known}"
-    )
+    return PRICES[canonical_model_id(model_id)]
 
 
 def _per_million(tokens: int, usd_per_mtok: Decimal) -> Decimal:
@@ -219,14 +226,15 @@ def worst_case_call_usd(
 ) -> Decimal:
     """Upper bound for one call that uses the full input cap and ``max_tokens``.
 
-    Input is priced as uncached. Haiku's long-context tier applies only when
-    the cap is over 100,000 tokens. Cache discounts are not assumed.
+    Input is priced at the 1-hour cache-write rate, the highest input-side
+    rate on the row. Haiku's long-context tier applies only when the cap is
+    over 100,000 tokens. Output uses the output rate. This is not a discount.
     """
     if max_input_tokens < 0 or max_output_tokens < 0:
         msg = "token caps must be >= 0"
         raise ValueError(msg)
     rates = rates_for_prompt(model_id, max_input_tokens)
-    total = _per_million(max_input_tokens, rates.input_per_mtok) + _per_million(
+    total = _per_million(max_input_tokens, rates.cache_write_1h_per_mtok) + _per_million(
         max_output_tokens, rates.output_per_mtok
     )
     return quantize_usd(total)
@@ -240,15 +248,26 @@ def ensure_model_allowed(
     max_input_tokens: int,
     max_output_tokens: int,
 ) -> Decimal:
-    """Refuse a model whose worst-case call does not fit between the stop line and the ceiling.
+    """Refuse every model except ``claude-haiku-5-5``, and a Haiku call that cannot fit.
+
+    Other ids in ``PRICES`` stay documented and are refused until the owner
+    approves a code change. A dated ``claude-haiku-5-5-YYYYMMDD`` snapshot is
+    the same allowlisted model.
 
     Returns the worst-case cost when the model is allowed.
 
     Raises:
-        UnknownModelError: ``model_id`` is not a current priced model.
-        ModelNotAllowedError: One capped call could cross from the stop line
-            to the ceiling.
+        UnknownModelError: ``model_id`` is not in the price table.
+        ModelNotAllowedError: The id is priced but not allowlisted, or one
+            capped Haiku call could cross from the stop line to the ceiling.
     """
+    canonical = canonical_model_id(model_id)
+    if canonical != ALLOWED_MODEL_ID:
+        raise ModelNotAllowedError(
+            f"{model_id} is priced in src/poc_agent/pricing.py but is not allowlisted "
+            "for this POC. Using it needs owner approval and a code change to "
+            f"ALLOWED_MODEL_ID. The allowlisted model is {ALLOWED_MODEL_ID}."
+        )
     worst = worst_case_call_usd(
         model_id,
         max_input_tokens=max_input_tokens,

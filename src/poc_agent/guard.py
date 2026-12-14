@@ -2,7 +2,9 @@
 
 The ceiling is ``POC_COST_CEILING_USD`` (default 50, and it cannot be set
 above 50). Before every model call the guard prices a worst case of
-``POC_MAX_INPUT_TOKENS`` input tokens plus the output ``max_tokens`` cap.
+``POC_MAX_INPUT_TOKENS`` input tokens at the 1-hour cache-write rate, plus
+the output ``max_tokens`` cap. The input count is one token per character
+and includes the system prompt and each tool's JSON schema.
 It refuses the call when current spend, or current spend plus that worst
 case, is at or above 90 percent of the ceiling. At or above 75 percent it
 warns and still allows the call, unless the worst case would cross the stop
@@ -41,25 +43,48 @@ from poc_agent.tracing import attach_call_cost
 
 
 def approximate_text_tokens(text: str) -> int:
-    """Round a character count up to tokens at 3 characters per token.
+    """Count one token per character.
 
-    This overshoots a typical Claude tokenization so an over-cap prompt is
-    refused before the provider can bill it. It is not a tokenizer.
+    This is a ceiling, not a tokenizer: a real Claude prompt is shorter, so
+    an over-cap request is refused before the provider can bill it.
     """
-    if not text:
-        return 0
-    return (len(text) + 2) // 3
+    return len(text)
+
+
+def _json_text(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
 
 
 def _message_text(message: Any) -> str:
     content = getattr(message, "content", message)
     if isinstance(content, str):
         return content
-    return str(content)
+    return _json_text(content)
+
+
+def tool_schema_text(tool: Any) -> str:
+    """Serialize a tool's name, description, and full JSON parameter schema."""
+    if isinstance(tool, dict):
+        return _json_text(tool)
+    schema = None
+    getter = getattr(tool, "get_input_schema", None)
+    if callable(getter):
+        model = getter()
+        if isinstance(model, dict):
+            schema = model
+        elif hasattr(model, "model_json_schema"):
+            schema = model.model_json_schema()
+    return _json_text(
+        {
+            "name": getattr(tool, "name", None),
+            "description": getattr(tool, "description", None),
+            "parameters": schema,
+        }
+    )
 
 
 def approximate_request_tokens(request: Any) -> int:
-    """Approximate input tokens for a model request, including tools and the system message."""
+    """Count input characters, including the system prompt and each tool's JSON schema."""
     parts: list[str] = []
     system = getattr(request, "system_message", None)
     if system is not None:
@@ -67,9 +92,7 @@ def approximate_request_tokens(request: Any) -> int:
     for message in getattr(request, "messages", None) or []:
         parts.append(_message_text(message))
     for tool in getattr(request, "tools", None) or []:
-        name = getattr(tool, "name", "")
-        description = getattr(tool, "description", "")
-        parts.append(f"{name} {description}")
+        parts.append(tool_schema_text(tool))
     return approximate_text_tokens("\n".join(parts))
 
 

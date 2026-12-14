@@ -57,13 +57,6 @@ def test_dated_snapshot_uses_the_base_model_row() -> None:
     assert cost_usd("claude-haiku-5-5-20251001", usage) == cost_usd("claude-haiku-5-5", usage)
 
 
-def test_retired_model_is_not_priced() -> None:
-    with pytest.raises(UnknownModelError):
-        lookup_rates("claude-opus-4-1")
-    with pytest.raises(UnknownModelError):
-        lookup_rates("claude-sonnet-4-5")
-
-
 def test_unknown_model_is_refused() -> None:
     with pytest.raises(UnknownModelError):
         lookup_rates("claude-not-a-model")
@@ -75,20 +68,26 @@ def test_cache_tokens_cannot_exceed_input_tokens() -> None:
         cost_usd("claude-sonnet-5-5", usage)
 
 
-def test_worst_case_uses_the_input_cap_and_output_cap() -> None:
+def test_worst_case_prices_input_at_the_one_hour_cache_write_rate() -> None:
     short = lookup_rates("claude-haiku-5-5")
     expected_short = (
+        Decimal(100_000) * short.cache_write_1h_per_mtok
+        + Decimal(MAX_OUTPUT_TOKENS) * short.output_per_mtok
+    ) / Decimal(1_000_000)
+    base_input = (
         Decimal(100_000) * short.input_per_mtok + Decimal(MAX_OUTPUT_TOKENS) * short.output_per_mtok
     ) / Decimal(1_000_000)
-    assert worst_case_call_usd(
+    actual = worst_case_call_usd(
         "claude-haiku-5-5",
         max_input_tokens=100_000,
         max_output_tokens=MAX_OUTPUT_TOKENS,
-    ) == expected_short.quantize(Decimal("0.00000001"))
+    )
+    assert actual == expected_short.quantize(Decimal("0.00000001"))
+    assert actual > base_input.quantize(Decimal("0.00000001"))
     assert short.long_context is not None
     long_rates = short.long_context
     expected_long = (
-        Decimal(100_001) * long_rates.input_per_mtok
+        Decimal(100_001) * long_rates.cache_write_1h_per_mtok
         + Decimal(MAX_OUTPUT_TOKENS) * long_rates.output_per_mtok
     ) / Decimal(1_000_000)
     assert worst_case_call_usd(
@@ -98,11 +97,11 @@ def test_worst_case_uses_the_input_cap_and_output_cap() -> None:
     ) == expected_long.quantize(Decimal("0.00000001"))
 
 
-def test_model_is_rejected_when_worst_case_exceeds_the_margin() -> None:
-    with pytest.raises(ModelNotAllowedError, match="not allowlisted"):
+def test_only_haiku_is_allowlisted() -> None:
+    with pytest.raises(ModelNotAllowedError, match="owner approval"):
         ensure_model_allowed(
             "claude-sonnet-5-5",
-            ceiling=Decimal(1),
+            ceiling=Decimal(50),
             stop_ratio=Decimal("0.90"),
             max_input_tokens=100_000,
             max_output_tokens=MAX_OUTPUT_TOKENS,
@@ -114,6 +113,24 @@ def test_model_is_rejected_when_worst_case_exceeds_the_margin() -> None:
         max_input_tokens=100_000,
         max_output_tokens=MAX_OUTPUT_TOKENS,
     )
+    ensure_model_allowed(
+        "claude-haiku-5-5-20251001",
+        ceiling=Decimal(50),
+        stop_ratio=Decimal("0.90"),
+        max_input_tokens=100_000,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
+
+
+def test_haiku_is_rejected_when_worst_case_exceeds_the_margin() -> None:
+    with pytest.raises(ModelNotAllowedError, match="margin"):
+        ensure_model_allowed(
+            "claude-haiku-5-5",
+            ceiling=Decimal("0.02"),
+            stop_ratio=Decimal("0.90"),
+            max_input_tokens=100_000,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
 
 
 def test_default_model_is_priced() -> None:

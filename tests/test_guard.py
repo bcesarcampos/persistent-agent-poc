@@ -9,8 +9,10 @@ import pytest
 from poc_agent.guard import (
     CostCeilingError,
     CostGuard,
+    approximate_request_tokens,
     approximate_text_tokens,
     cost_report,
+    tool_schema_text,
 )
 from poc_agent.ledger import Ledger
 from poc_agent.pricing import MAX_OUTPUT_TOKENS, TokenUsage, format_usd, worst_case_call_usd
@@ -139,10 +141,39 @@ def test_recorded_usage_at_the_stop_line_aborts(tmp_path) -> None:
 def test_input_cap_refuses_before_a_call(tmp_path) -> None:
     ledger = Ledger(tmp_path / "cost_ledger.sqlite")
     guard = _guard(tmp_path, ledger)
-    assert approximate_text_tokens("x" * 300_000) == 100_000
+    assert approximate_text_tokens("x" * 100_000) == 100_000
+    assert approximate_text_tokens("ab") == 2
     guard.enforce_input_cap(100_000)
     with pytest.raises(CostCeilingError, match="POC_MAX_INPUT_TOKENS"):
         guard.enforce_input_cap(100_001)
+
+
+def test_request_count_includes_system_prompt_and_full_tool_schema() -> None:
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel, Field
+
+    class _Schema(BaseModel):
+        feed_id: str = Field(description="configured public feed id")
+
+    class _Tool:
+        name = "read_public_feed"
+        description = "fetch"
+
+        def get_input_schema(self) -> type[_Schema]:
+            return _Schema
+
+    system = SimpleNamespace(content=[{"type": "text", "text": "You are a watcher."}])
+    human = SimpleNamespace(content="hi")
+    tool = _Tool()
+    request = SimpleNamespace(system_message=system, messages=[human], tools=[tool])
+    schema = tool_schema_text(tool)
+    assert "configured public feed id" in schema
+    assert "feed_id" in schema
+    counted = approximate_request_tokens(request)
+    expected = '[{"text": "You are a watcher.", "type": "text"}]\nhi\n' + schema
+    assert counted == len(expected)
+    assert counted > len("You are a watcher.") + len("hi") + len(tool.name) + len(tool.description)
 
 
 def test_per_run_cap_blocks_even_when_the_ceiling_has_room(tmp_path) -> None:

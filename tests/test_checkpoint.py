@@ -17,6 +17,43 @@ from poc_agent.ledger import Ledger
 from tests.fakes import ScriptedChatModel, make_settings, usage
 
 
+def _configured_middleware(agent: object) -> set[str]:
+    """Middleware instances installed on the compiled agent, by their ``.name``."""
+    names: set[str] = set()
+    seen: set[int] = set()
+    model_node = agent.builder.nodes["model"].runnable.func  # type: ignore[attr-defined]
+    handler = None
+    for name, cell in zip(model_node.__code__.co_freevars, model_node.__closure__, strict=True):
+        if name == "wrap_model_call_handler":
+            handler = cell.cell_contents
+
+    def walk(obj: object, depth: int = 0) -> None:
+        if obj is None or id(obj) in seen or depth > 12:
+            return
+        seen.add(id(obj))
+        owner = getattr(obj, "__self__", None)
+        if owner is not None and hasattr(owner, "name"):
+            names.add(owner.name)
+        closure = getattr(obj, "__closure__", None)
+        if not closure:
+            return
+        for cell in closure:
+            try:
+                walk(cell.cell_contents, depth + 1)
+            except ValueError:
+                continue
+
+    walk(handler)
+    for spec in agent.builder.nodes.values():  # type: ignore[attr-defined]
+        runnable = getattr(spec, "runnable", None)
+        for attr in ("func", "afunc"):
+            bound = getattr(runnable, attr, None)
+            owner = getattr(bound, "__self__", None)
+            if owner is not None and hasattr(owner, "name"):
+                names.add(owner.name)
+    return names
+
+
 class _Body:
     def __init__(self, payload: bytes) -> None:
         self._payload = payload
@@ -131,7 +168,9 @@ def test_thread_resumes_after_an_interruption_without_replaying_the_model(tmp_pa
     assert finished["messages"][-1].content.startswith("Persistent agents")
     offered = {name for names in first.seen_tools for name in names}
     assert offered == {"read_public_feed"}
-    assert "ummarization" not in " ".join(agent.nodes).lower()
+    middleware = _configured_middleware(agent)
+    assert "CostGuardMiddleware" in middleware
+    assert "SummarizationMiddleware" not in middleware
 
 
 def test_guard_stops_before_the_model_is_called(tmp_path) -> None:

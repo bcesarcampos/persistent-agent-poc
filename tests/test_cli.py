@@ -158,8 +158,10 @@ def test_smoke_without_a_key_exits_1(tmp_path, monkeypatch, capsys) -> None:
 
 def test_non_allowlisted_model_is_rejected(tmp_path, monkeypatch, capsys) -> None:
     _use_data_dir(monkeypatch, tmp_path)
-    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-opus-4-6")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "present")
     code = main(["run", "--thread", "thread-1"], load_env=False)
+    captured = capsys.readouterr()
     assert code == 1
-    assert "claude-opus-4-6" in capsys.readouterr().err
+    assert "claude-sonnet-5-5" in captured.err
+    assert "owner approval" in captured.err
