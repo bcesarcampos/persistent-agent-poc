@@ -131,6 +131,7 @@ def test_thread_resumes_after_an_interruption_without_replaying_the_model(tmp_pa
     assert finished["messages"][-1].content.startswith("Persistent agents")
     offered = {name for names in first.seen_tools for name in names}
     assert offered == {"read_public_feed"}
+    assert "ummarization" not in " ".join(agent.nodes).lower()
 
 
 def test_guard_stops_before_the_model_is_called(tmp_path) -> None:

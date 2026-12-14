@@ -1,10 +1,12 @@
 """Stop a run before model spend can reach the POC ceiling.
 
-The ceiling is ``POC_COST_CEILING_USD`` (default 50). Before every model
-call the guard estimates that call from the pinned price table and refuses
-it when current spend, or current spend plus the estimate, is at or above
-90 percent of the ceiling. At or above 75 percent it warns and still allows
-the call, unless the estimate would cross the stop line.
+The ceiling is ``POC_COST_CEILING_USD`` (default 50, and it cannot be set
+above 50). Before every model call the guard prices a worst case of
+``POC_MAX_INPUT_TOKENS`` input tokens plus the output ``max_tokens`` cap.
+It refuses the call when current spend, or current spend plus that worst
+case, is at or above 90 percent of the ceiling. At or above 75 percent it
+warns and still allows the call, unless the worst case would cross the stop
+line. After a call is recorded, spend at or over the stop line aborts the run.
 
 A per-run cap (``POC_RUN_COST_CAP_USD``, default 2) applies the same
 estimate check to spend recorded during the current invocation only.
@@ -22,18 +24,53 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from poc_agent.config import Settings
 from poc_agent.ledger import Ledger
 from poc_agent.pricing import (
+    MAX_OUTPUT_TOKENS,
     TokenUsage,
     UnknownModelError,
     cost_usd,
-    estimate_next_call_usd,
     format_usd,
     lookup_rates,
+    worst_case_call_usd,
 )
 from poc_agent.tracing import attach_call_cost
+
+
+def approximate_text_tokens(text: str) -> int:
+    """Round a character count up to tokens at 3 characters per token.
+
+    This overshoots a typical Claude tokenization so an over-cap prompt is
+    refused before the provider can bill it. It is not a tokenizer.
+    """
+    if not text:
+        return 0
+    return (len(text) + 2) // 3
+
+
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", message)
+    if isinstance(content, str):
+        return content
+    return str(content)
+
+
+def approximate_request_tokens(request: Any) -> int:
+    """Approximate input tokens for a model request, including tools and the system message."""
+    parts: list[str] = []
+    system = getattr(request, "system_message", None)
+    if system is not None:
+        parts.append(_message_text(system))
+    for message in getattr(request, "messages", None) or []:
+        parts.append(_message_text(message))
+    for tool in getattr(request, "tools", None) or []:
+        name = getattr(tool, "name", "")
+        description = getattr(tool, "description", "")
+        parts.append(f"{name} {description}")
+    return approximate_text_tokens("\n".join(parts))
 
 
 class CostCeilingError(RuntimeError):
@@ -71,7 +108,8 @@ class CostGuard:
         self.invocation_id = invocation_id
         self.run_spent = Decimal(0)
         self._warned = False
-        self.last_langsmith_run_id: str | None = None
+        self.langsmith_root_run_id: str | None = None
+        self.langsmith_child_run_ids: list[str] = []
 
     @property
     def ceiling(self) -> Decimal:
@@ -94,20 +132,20 @@ class CostGuard:
             UnknownModelError: ``model_id`` is not in the price table.
         """
         lookup_rates(model_id)
-        estimate = estimate_next_call_usd(model_id)
+        estimate = self.worst_case_usd(model_id)
         spent = self.ledger.total_usd()
         projected = spent + estimate
         run_projected = self.run_spent + estimate
         if spent >= self.stop_at or projected >= self.stop_at:
             reason = (
-                f"The next model call is estimated at {format_usd(estimate)} USD "
+                f"The next model call's worst-case cost is {format_usd(estimate)} USD "
                 "and could cross the stop threshold. The run was stopped before that call."
             )
             self._alert("stop", spent=spent, estimate=estimate, reason=reason)
         if run_projected >= self.settings.run_cost_cap_usd:
             reason = (
                 f"This run's cap is {format_usd(self.settings.run_cost_cap_usd)} USD. "
-                f"The next model call is estimated at {format_usd(estimate)} USD and could "
+                f"The next model call's worst-case cost is {format_usd(estimate)} USD and could "
                 "cross the cap. The run was stopped before that call."
             )
             self._alert("stop", spent=spent, estimate=estimate, reason=reason)
@@ -115,6 +153,28 @@ class CostGuard:
             reason = "Spend has reached the warning threshold. The call is still allowed."
             self._alert("warn", spent=spent, estimate=estimate, reason=reason)
             self._warned = True
+
+    def worst_case_usd(self, model_id: str) -> Decimal:
+        """Worst-case USD for one call at the configured input cap and max_tokens."""
+        return worst_case_call_usd(
+            model_id,
+            max_input_tokens=self.settings.max_input_tokens,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
+
+    def enforce_input_cap(self, token_count: int) -> None:
+        """Refuse a request whose approximated input is over ``POC_MAX_INPUT_TOKENS``."""
+        cap = self.settings.max_input_tokens
+        if token_count > cap:
+            spent = self.ledger.total_usd()
+            reason = (
+                f"The request is about {token_count} input tokens, over the "
+                f"POC_MAX_INPUT_TOKENS cap of {cap}. The run was stopped before that call."
+            )
+            self._alert("stop", spent=spent, estimate=self.worst_case_usd(self._priced_model()), reason=reason)
+
+    def _priced_model(self) -> str:
+        return self.settings.anthropic_model
 
     def record_model_call(
         self,
@@ -133,7 +193,7 @@ class CostGuard:
             )
             # Missing usage would otherwise record $0. Bill the pre-call estimate
             # so the ledger cannot fall behind a call the provider may have charged.
-            amount = estimate_next_call_usd(configured_model)
+            amount = self.worst_case_usd(configured_model)
             priced_model = configured_model
         else:
             try:
@@ -142,9 +202,12 @@ class CostGuard:
                 priced_model = configured_model
                 estimated = True
             amount = cost_usd(priced_model, usage)
-        run_id = attach_call_cost(cost=amount, model_id=priced_model)
-        if run_id is not None:
-            self.last_langsmith_run_id = run_id
+        attached = attach_call_cost(cost=amount, model_id=priced_model)
+        run_id = None
+        if attached is not None:
+            run_id = attached.run_id
+            self.langsmith_child_run_ids.append(attached.run_id)
+            self.langsmith_root_run_id = attached.root_run_id
         self.ledger.record_call(
             thread_id=self.thread_id,
             invocation_id=self.invocation_id,
@@ -160,6 +223,17 @@ class CostGuard:
             langsmith_run_id=run_id,
         )
         self.run_spent += amount
+        spent = self.ledger.total_usd()
+        if spent >= self.stop_at:
+            self._alert(
+                "stop",
+                spent=spent,
+                estimate=amount,
+                reason=(
+                    "A model call was recorded and spend is now at or over the stop line. "
+                    "The run was aborted."
+                ),
+            )
         return RecordedCall(
             cost_usd=amount,
             estimated=estimated,

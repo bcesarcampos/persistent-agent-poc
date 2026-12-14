@@ -29,12 +29,25 @@ from langgraph.types import Checkpointer
 
 from poc_agent.config import Settings, validate_thread_id
 from poc_agent.feeds import Opener, build_feed_tool
-from poc_agent.guard import CostCeilingError, CostGuard
+from poc_agent.guard import (
+    CostCeilingError,
+    CostGuard,
+    approximate_request_tokens,
+    approximate_text_tokens,
+)
 from poc_agent.ledger import Ledger
-from poc_agent.pricing import ESTIMATED_OUTPUT_TOKENS, TokenUsage, UnknownModelError, lookup_rates
+from poc_agent.pricing import (
+    MAX_OUTPUT_TOKENS,
+    TokenUsage,
+    UnknownModelError,
+    ensure_model_allowed,
+    format_usd,
+)
 from poc_agent.tracing import reconcile_invocation
 
 DEFAULT_JOB = "summarize recent news on persistent AI agents with sources"
+SMOKE_PROMPT = "Reply with the single word ok."
+SMOKE_THREAD = "smoke"
 
 _HIDDEN_TOOLS = frozenset(
     {
@@ -68,6 +81,15 @@ class RunResult:
     reconciliation_status: str
 
 
+@dataclass(frozen=True)
+class SmokeResult:
+    """One short live completion used to verify the key and the guard."""
+
+    text: str
+    cost_usd: str
+    total_spent_usd: str
+
+
 class CostGuardMiddleware(AgentMiddleware):
     """Check the cost guard before each model call and record the call after it."""
 
@@ -81,7 +103,7 @@ class CostGuardMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Any,
     ) -> Any:
-        self.guard.check_before_model_call(self.configured_model)
+        self._before(request)
         response = handler(request)
         self._record(response)
         return response
@@ -91,10 +113,14 @@ class CostGuardMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Any,
     ) -> Any:
-        self.guard.check_before_model_call(self.configured_model)
+        self._before(request)
         response = await handler(request)
         self._record(response)
         return response
+
+    def _before(self, request: ModelRequest[Any]) -> None:
+        self.guard.enforce_input_cap(approximate_request_tokens(request))
+        self.guard.check_before_model_call(self.configured_model)
 
     def _record(self, response: ModelResponse[Any] | AIMessage | Any) -> None:
         for message in _ai_messages(response):
@@ -126,7 +152,7 @@ def build_agent(
     ``model`` is a stub in tests. When it is omitted, the agent uses
     ``ChatAnthropic`` with ``settings.anthropic_model``.
     """
-    lookup_rates(settings.anthropic_model)
+    _allow_model(settings)
     _install_read_only_profile()
     if model is None:
         model = _anthropic_model(settings)
@@ -169,7 +195,7 @@ def run_thread(
         ConfigError: ``thread_id`` is not a safe path component.
     """
     validate_thread_id(thread_id)
-    lookup_rates(settings.anthropic_model)
+    _allow_model(settings)
     ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
     invocation_id = uuid4().hex
     guard = CostGuard(
@@ -209,20 +235,19 @@ def run_thread(
         total_spent=ledger.total_usd(),
     )
     reconciliation = reconcile_invocation(
-        run_id=guard.last_langsmith_run_id,
+        root_run_id=guard.langsmith_root_run_id,
         local_cost=guard.run_spent,
+        child_run_ids=guard.langsmith_child_run_ids,
     )
     ledger.record_reconciliation(
         thread_id=thread_id,
         invocation_id=invocation_id,
-        langsmith_run_id=guard.last_langsmith_run_id,
+        langsmith_run_id=guard.langsmith_root_run_id,
         local_cost_usd=reconciliation.local_cost_usd,
         langsmith_cost_usd=reconciliation.langsmith_cost_usd,
         status=reconciliation.status,
         detail=reconciliation.detail,
     )
-    from poc_agent.pricing import format_usd
-
     return RunResult(
         thread_id=thread_id,
         output_path=output_path,
@@ -275,6 +300,8 @@ def _install_read_only_profile() -> None:
         HarnessProfile(
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
             excluded_tools=_HIDDEN_TOOLS,
+            # Summarization calls the model on its own and would skip the cost guard.
+            excluded_middleware=frozenset({"SummarizationMiddleware"}),
         ),
     )
     _PROFILE_READY = True
@@ -283,12 +310,63 @@ def _install_read_only_profile() -> None:
 def _anthropic_model(settings: Settings) -> Any:
     from langchain_anthropic import ChatAnthropic
 
+    # Sampling params are omitted. Haiku 5.5 rejects them as a breaking API
+    # error, and langchain-anthropic 1.9.1 would still forward temperature=0
+    # in extra_body. Sonnet 5.5 raises ValueError locally for temperature != 1.
     return ChatAnthropic(
         model=settings.anthropic_model,
-        max_tokens=ESTIMATED_OUTPUT_TOKENS,
-        temperature=0,
+        max_tokens=MAX_OUTPUT_TOKENS,
         max_retries=0,
         timeout=60,
+    )
+
+
+def smoke_call(settings: Settings) -> SmokeResult:
+    """Make one short live completion through the cost guard.
+
+    This does not run the research agent or fetch feeds. It checks the
+    allowlist and the ceiling, then asks the configured model to reply with
+    a single word. Requires ``ANTHROPIC_API_KEY``.
+    """
+    _allow_model(settings)
+    if not settings.anthropic_api_key:
+        raise MissingCredentialError(
+            "ANTHROPIC_API_KEY is not set. Add it to the environment or to .env (which is gitignored)."
+        )
+    ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
+    invocation_id = uuid4().hex
+    guard = CostGuard(
+        settings=settings,
+        ledger=ledger,
+        thread_id=SMOKE_THREAD,
+        invocation_id=invocation_id,
+    )
+    guard.enforce_input_cap(approximate_text_tokens(SMOKE_PROMPT))
+    guard.check_before_model_call(settings.anthropic_model)
+    message = _anthropic_model(settings).invoke(SMOKE_PROMPT)
+    usage = _usage_from_message(message) if isinstance(message, AIMessage) else None
+    recorded = guard.record_model_call(
+        configured_model=settings.anthropic_model,
+        response_model=None,
+        usage=usage,
+    )
+    text = message.content if isinstance(message, AIMessage) else str(message)
+    if not isinstance(text, str):
+        text = str(text)
+    return SmokeResult(
+        text=text,
+        cost_usd=format_usd(recorded.cost_usd),
+        total_spent_usd=format_usd(ledger.total_usd()),
+    )
+
+
+def _allow_model(settings: Settings) -> None:
+    ensure_model_allowed(
+        settings.anthropic_model,
+        ceiling=settings.cost_ceiling_usd,
+        stop_ratio=settings.stop_ratio,
+        max_input_tokens=settings.max_input_tokens,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
     )
 
 
@@ -363,9 +441,11 @@ __all__ = [
     "CostGuardMiddleware",
     "MissingCredentialError",
     "RunResult",
+    "SmokeResult",
     "UnknownModelError",
     "build_agent",
     "load_instructions",
     "open_checkpointer",
     "run_thread",
+    "smoke_call",
 ]

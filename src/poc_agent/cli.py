@@ -10,11 +10,11 @@ from __future__ import annotations
 import argparse
 import sys
 
-from poc_agent.agent import DEFAULT_JOB, MissingCredentialError, run_thread
+from poc_agent.agent import DEFAULT_JOB, MissingCredentialError, run_thread, smoke_call
 from poc_agent.config import ConfigError, Settings, load_dotenv
 from poc_agent.guard import CostCeilingError, cost_report
 from poc_agent.ledger import Ledger
-from poc_agent.pricing import UnknownModelError
+from poc_agent.pricing import ModelNotAllowedError, UnknownModelError
 
 
 def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
@@ -33,6 +33,10 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     )
 
     subparsers.add_parser("cost", help="print local spend versus the ceiling")
+    subparsers.add_parser(
+        "smoke",
+        help="one short live model call to verify the API key and the cost guard",
+    )
 
     args = parser.parse_args(argv)
     try:
@@ -47,12 +51,28 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
         return 0
 
     try:
-        result = run_thread(settings=settings, thread_id=args.thread, job=args.job)
+        if args.command == "smoke":
+            smoked = smoke_call(settings)
+        else:
+            result = run_thread(settings=settings, thread_id=args.thread, job=args.job)
     except CostCeilingError:
         return 2
-    except (MissingCredentialError, ConfigError, UnknownModelError) as exc:
+    except (MissingCredentialError, ConfigError, UnknownModelError, ModelNotAllowedError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
+    if args.command == "smoke":
+        sys.stdout.write(
+            "\n".join(
+                [
+                    f"smoke={smoked.text}",
+                    f"cost_usd={smoked.cost_usd}",
+                    f"total_spent_usd={smoked.total_spent_usd}",
+                ]
+            )
+            + "\n"
+        )
+        return 0
 
     sys.stdout.write(
         "\n".join(

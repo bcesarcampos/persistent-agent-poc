@@ -103,3 +103,63 @@ def test_run_thread_writes_a_local_summary(tmp_path, monkeypatch) -> None:
     assert any(
         "summarize recent news" in str(getattr(message, "content", "")) for message in resumed.calls[0]
     )
+
+
+def test_large_usage_under_the_stop_line_exits_2(tmp_path, monkeypatch, capsys) -> None:
+    from decimal import Decimal
+
+    from poc_agent.agent import run_thread as real_run
+    from poc_agent.ledger import Ledger
+
+    _use_data_dir(monkeypatch, tmp_path)
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    ledger.record_call(
+        thread_id="old",
+        invocation_id="old",
+        model="claude-haiku-5-5",
+        input_tokens=0,
+        output_tokens=0,
+        cache_read_tokens=0,
+        cache_write_5m_tokens=0,
+        cache_write_1h_tokens=0,
+        cache_write_other_tokens=0,
+        cost_usd=Decimal(44),
+        estimated=False,
+        langsmith_run_id=None,
+    )
+    model = ScriptedChatModel(
+        responses=[
+            AIMessage(
+                content="too expensive",
+                usage_metadata=usage(input_tokens=10_000_000, output_tokens=100),
+            )
+        ]
+    )
+
+    def _run(*, settings, thread_id, job):  # type: ignore[no-untyped-def]
+        return real_run(settings=settings, thread_id=thread_id, job=job, model=model)
+
+    monkeypatch.setattr("poc_agent.cli.run_thread", _run)
+    code = main(["run", "--thread", "thread-1"], load_env=False)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "COST ALERT (stop)" in captured.err
+    assert "aborted" in captured.err
+    assert (tmp_path / "alerts" / "latest.json").is_file()
+    assert list((tmp_path / "runs").glob("**/*.md")) == [] if (tmp_path / "runs").exists() else True
+
+
+def test_smoke_without_a_key_exits_1(tmp_path, monkeypatch, capsys) -> None:
+    _use_data_dir(monkeypatch, tmp_path)
+    code = main(["smoke"], load_env=False)
+    assert code == 1
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_non_allowlisted_model_is_rejected(tmp_path, monkeypatch, capsys) -> None:
+    _use_data_dir(monkeypatch, tmp_path)
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-opus-4-6")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "present")
+    code = main(["run", "--thread", "thread-1"], load_env=False)
+    assert code == 1
+    assert "claude-opus-4-6" in capsys.readouterr().err

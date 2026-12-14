@@ -67,29 +67,39 @@ The example job is `summarize recent news on persistent AI agents with sources`.
 
 The model passes a feed id, not a URL. The tool rejects any other id, sends `GET` only, and refuses redirects. Deep Agents' write, delete, and shell tools are not registered. The final summary is written under `data/runs/<thread-id>/`.
 
-The default model is `claude-haiku-5-5` because this job is a short summary of two feeds and the ceiling is US$50. Set `ANTHROPIC_MODEL` to another id in the price table (for example `claude-sonnet-5-5`) to change it. An id that is not in the table is refused before any call.
+The default model is `claude-haiku-5-5`. The price table only lists current models: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, and `claude-fable-5-2`. Retired ids such as `claude-opus-4-6` or `claude-sonnet-4-5` are rejected before any call. A listed model is also rejected when one worst-case call, at the input cap and `max_tokens`, is larger than the gap between the stop line and the ceiling.
 
 ## Cost guard
 
 Spend is `token usage × src/poc_agent/pricing.py`. That table is the Claude API list price in USD per million tokens, copied from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-12-14, for global routing at standard speed (no batch discount, fast mode, or US-only multiplier). Edit the `PRICES` dict to update it. A model missing from the dict fails closed.
 
-Haiku 5.5, the default, is US$0.10 / US$0.50 per million input/output tokens up to 100,000 prompt tokens, and US$0.50 / US$2.50 above that. The pre-call estimate uses the higher rate when a model has one, plus 32,000 uncached input tokens and 2,048 output tokens. Live calls also set `max_tokens` to 2,048 and `max_retries` to 0 so a retry cannot add an unrecorded charge. If a response has no usage metadata, the ledger records the estimate instead of zero.
+Haiku 5.5, the default, is US$0.10 / US$0.50 per million input/output tokens up to 100,000 prompt tokens, and US$0.50 / US$2.50 above that. Before each call the guard prices a worst case of `POC_MAX_INPUT_TOKENS` uncached input tokens (default 100,000) plus 2,048 output tokens (`max_tokens`). At the default cap Haiku stays on the lower tier, about US$0.011. The higher tier is used only when the cap is over 100,000. Requests are also approximated at 3 characters per token and refused before the call when that count is over the cap. Live calls set `max_retries` to 0. Sampling parameters (`temperature`, `top_p`, `top_k`) are not sent. If a response has no usage metadata, the ledger records the worst case instead of zero. After a call is recorded, spend at or over the stop line aborts the run.
 
 The ledger is `data/cost_ledger.sqlite`. Before each run and before each model call the guard reads it:
 
-- At or above 75% of `POC_COST_CEILING_USD` (default 50, so US$37.50) it writes a warning alert and continues.
-- At or above 90% (default US$45), or when the next call's estimate would reach 90%, it stops. The process exits with code 2.
-- `POC_RUN_COST_CAP_USD` (default 2) is the same check for the current invocation only.
+- At or above 75% of `POC_COST_CEILING_USD` (default 50, so US$37.50) it writes a warning alert and continues, unless the worst case would cross the stop line.
+- At or above 90% (default US$45), or when the next call's worst case would reach 90%, it stops.
+- `POC_RUN_COST_CAP_USD` (default 2) is the same worst-case check for the current invocation only.
+
+`POC_COST_CEILING_USD` cannot be set above 50. `POC_COST_STOP_RATIO` cannot be set above 0.90. The warn ratio must stay below the stop ratio.
 
 An alert is printed on stderr and written to `data/alerts/<timestamp>-<level>.json` (and `data/alerts/latest.json`) so an operator can relay it. The same row is stored in the ledger.
 
-`poc-agent cost` prints spend, the ceiling, the warn and stop lines, the per-run cap, and the latest alert. It does not call a model. Its exit code is 0; the status field is `ok`, `warn`, or `stop`.
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command finished. `poc-agent cost` always uses 0 and prints `status=ok`, `warn`, or `stop`. |
+| 1 | Configuration or startup error: missing API key, unknown or non-allowlisted model, bad thread id, or a ceiling or ratio above the hard limit. |
+| 2 | The cost guard stopped the run. A `COST ALERT` is on stderr and under `data/alerts/`. |
+
+`poc-agent cost` prints spend, the ceiling, the warn and stop lines, the per-run cap, and the latest alert. It does not call a model. Deep Agents' summarization middleware is disabled so a summary cannot call the model outside the guard.
 
 ## LangSmith
 
 Tracing uses environment variables only. It is on when `LANGSMITH_TRACING=true`. Any other value, including empty, leaves it off, and the agent still runs. `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT` are read by the LangSmith SDK. This POC does not add another API key.
 
-When tracing is on, each priced call adds `poc_cost_usd` to the current run. After the invocation the ledger compares that run's LangSmith `total_cost` with the local cost and stores the result (`attached`, `reconciled`, `mismatch`, or `unavailable`). The local ledger remains the source of truth for the guard. With tracing off the status is `tracing_off` and no client is created.
+When tracing is on, each priced call adds its cost to `poc_cost_usd` on that run and on the trace root. The value accumulates; a later call does not replace the earlier total. After the invocation the ledger compares its invocation total with the root run's LangSmith `total_cost`, or with the sum of the child LLM runs when the root has no cost. The result is `attached`, `reconciled`, `mismatch`, or `unavailable`. The local ledger remains the source of truth for the guard. With tracing off the status is `tracing_off` and no client is created.
 
 ## Configuration
 
@@ -102,10 +112,11 @@ Copy `.env.example` to `.env` and fill in the two API keys. The example file has
 | `LANGSMITH_API_KEY` | LangSmith traces. Required only when tracing is on |
 | `LANGSMITH_TRACING` | Set to `true` to export traces. Anything else leaves tracing off |
 | `LANGSMITH_PROJECT` | LangSmith project name. Default `persistent-agent-poc` |
-| `POC_COST_CEILING_USD` | Spend ceiling in US dollars. Default `50` |
+| `POC_COST_CEILING_USD` | Spend ceiling in US dollars. Default `50`. Values above 50 are rejected |
 | `POC_RUN_COST_CAP_USD` | Per-invocation cap in US dollars. Default `2` |
-| `POC_COST_WARN_RATIO` | Warn at this fraction of the ceiling. Default `0.75` |
-| `POC_COST_STOP_RATIO` | Stop at this fraction of the ceiling. Default `0.90` |
+| `POC_COST_WARN_RATIO` | Warn at this fraction of the ceiling. Default `0.75`. Must be below the stop ratio |
+| `POC_COST_STOP_RATIO` | Stop at this fraction of the ceiling. Default `0.90`. Values above 0.90 are rejected |
+| `POC_MAX_INPUT_TOKENS` | Per-call input cap. Default `100000`. The worst-case price uses this cap |
 | `POC_DATA_DIR` | Local output, ledger, alerts, and checkpoints. Default `data` |
 
 CI does not receive these values. Tests and lint do not call Anthropic, LangSmith, or any other network API.
@@ -130,9 +141,12 @@ A live run loads `.env` from the current directory (existing environment variabl
 ```bash
 cp .env.example .env
 # fill in ANTHROPIC_API_KEY; set LANGSMITH_TRACING=true and LANGSMITH_API_KEY to export traces
+uv run poc-agent smoke
 uv run poc-agent run --thread demo-1
 uv run poc-agent cost
 uv run poc-agent run --thread demo-1 --job "what changed since the last summary?"
 ```
+
+`poc-agent smoke` makes one short live completion (`Reply with the single word ok.`) through the same guard and ledger. It does not fetch feeds or resume a research thread. Use it to confirm the API key before a full run.
 
 `demo-1` is the checkpoint id. Running it again continues that thread. The summary path is printed as `output=`. A stop by the cost guard prints a `COST ALERT` on stderr, writes `data/alerts/latest.json`, and exits 2.

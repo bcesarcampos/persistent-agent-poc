@@ -18,7 +18,12 @@ cache writes. Every other model in this table uses one rate for the full
 context window.
 
 A trailing ``-YYYYMMDD`` snapshot suffix uses the same row as the unsuffixed
-id (``claude-haiku-4-5-20251001`` prices as ``claude-haiku-4-5``).
+id (``claude-haiku-5-5-20251001`` prices as ``claude-haiku-5-5``).
+
+Retired and deprecated ids (Claude 4.x and earlier point releases) are not
+listed. A live run only accepts a listed model whose worst-case single call,
+at the configured input cap and ``max_tokens``, fits in the margin between
+the stop line and the ceiling.
 """
 
 from __future__ import annotations
@@ -30,20 +35,18 @@ from decimal import Decimal
 PRICE_QUANTUM = Decimal("0.00000001")
 """Recorded costs are rounded to this increment (one hundred-millionth of a dollar)."""
 
-# Upper bound assumed before a call, when the real token counts are unknown.
-# Output is also the live model's max_tokens, so a call cannot bill more
-# output than this estimate. Input is not capped by the API; 32,000 tokens
-# covers the system prompt, two short feeds, and a resumed thread. Haiku's
-# long-context rate is used for the estimate when that model has one, because
-# a long thread could cross 100,000 input tokens.
-ESTIMATED_INPUT_TOKENS = 32_000
-ESTIMATED_OUTPUT_TOKENS = 2_048
+# Live calls set ChatAnthropic max_tokens to this, so output cannot bill more.
+MAX_OUTPUT_TOKENS = 2_048
 
 _SNAPSHOT_SUFFIX = re.compile(r"^(?P<base>.+)-\d{8}$")
 
 
 class UnknownModelError(ValueError):
     """The model id is not in the pinned price table."""
+
+
+class ModelNotAllowedError(ValueError):
+    """The model is priced, but one worst-case call does not fit under the ceiling."""
 
 
 @dataclass(frozen=True)
@@ -99,29 +102,9 @@ def _rates(
 
 _HAIKU_55_LONG = _rates("0.50", "2.50", "0.625", "1", "0.05")
 
-# Keys are Claude API model ids. Dated snapshots are resolved separately.
+# Current Claude API ids only. Dated snapshots resolve to these rows.
+# Claude 4.x and earlier point releases are omitted on purpose.
 PRICES: dict[str, ModelRates] = {
-    "claude-fable-5-2": _rates("8", "40", "10", "16", "0.20"),
-    "claude-fable-5-1": _rates("10", "50", "12.50", "20", "0.25"),
-    "claude-fable-5": _rates("10", "50", "12.50", "20", "1"),
-    "claude-mythos-5-2": _rates("8", "40", "10", "16", "0.20"),
-    "claude-mythos-5-1": _rates("10", "50", "12.50", "20", "0.25"),
-    "claude-mythos-5": _rates("10", "50", "12.50", "20", "1"),
-    "claude-opus-5-5": _rates("4", "20", "5", "8", "0.20"),
-    "claude-opus-5": _rates("5", "25", "6.25", "10", "0.50"),
-    "claude-opus-4-8": _rates("5", "25", "6.25", "10", "0.50"),
-    "claude-opus-4-7": _rates("5", "25", "6.25", "10", "0.50"),
-    "claude-opus-4-6": _rates("5", "25", "6.25", "10", "0.50"),
-    "claude-opus-4-5": _rates("5", "25", "6.25", "10", "0.50"),
-    "claude-opus-4-1": _rates("15", "75", "18.75", "30", "1.50"),
-    "claude-opus-4-0": _rates("15", "75", "18.75", "30", "1.50"),
-    "claude-opus-4": _rates("15", "75", "18.75", "30", "1.50"),
-    "claude-sonnet-5-5": _rates("2", "10", "2.50", "4", "0.10"),
-    "claude-sonnet-5": _rates("2", "10", "2.50", "4", "0.20"),
-    "claude-sonnet-4-6": _rates("3", "15", "3.75", "6", "0.30"),
-    "claude-sonnet-4-5": _rates("3", "15", "3.75", "6", "0.30"),
-    "claude-sonnet-4-0": _rates("3", "15", "3.75", "6", "0.30"),
-    "claude-sonnet-4": _rates("3", "15", "3.75", "6", "0.30"),
     "claude-haiku-5-5": _rates(
         "0.10",
         "0.50",
@@ -131,7 +114,9 @@ PRICES: dict[str, ModelRates] = {
         long_context_after=100_000,
         long_context=_HAIKU_55_LONG,
     ),
-    "claude-haiku-4-5": _rates("1", "5", "1.25", "2", "0.10"),
+    "claude-sonnet-5-5": _rates("2", "10", "2.50", "4", "0.10"),
+    "claude-opus-5-5": _rates("4", "20", "5", "8", "0.20"),
+    "claude-fable-5-2": _rates("8", "40", "10", "16", "0.20"),
 }
 
 
@@ -214,17 +199,69 @@ def cost_usd(model_id: str, usage: TokenUsage) -> Decimal:
     return quantize_usd(total)
 
 
-def estimate_next_call_usd(model_id: str) -> Decimal:
-    """Conservative USD cost of one more model call, before token counts exist.
-
-    Uses ``ESTIMATED_INPUT_TOKENS`` uncached input tokens and
-    ``ESTIMATED_OUTPUT_TOKENS`` output tokens. When the model has a
-    long-context tier, the estimate uses that higher rate.
-    """
+def rates_for_prompt(model_id: str, prompt_tokens: int) -> ModelRates:
+    """Return the tier that applies to a prompt of ``prompt_tokens`` input tokens."""
     rates = lookup_rates(model_id)
-    if rates.long_context is not None:
-        rates = rates.long_context
-    total = _per_million(ESTIMATED_INPUT_TOKENS, rates.input_per_mtok) + _per_million(
-        ESTIMATED_OUTPUT_TOKENS, rates.output_per_mtok
+    if (
+        rates.long_context is not None
+        and rates.long_context_after is not None
+        and prompt_tokens > rates.long_context_after
+    ):
+        return rates.long_context
+    return rates
+
+
+def worst_case_call_usd(
+    model_id: str,
+    *,
+    max_input_tokens: int,
+    max_output_tokens: int,
+) -> Decimal:
+    """Upper bound for one call that uses the full input cap and ``max_tokens``.
+
+    Input is priced as uncached. Haiku's long-context tier applies only when
+    the cap is over 100,000 tokens. Cache discounts are not assumed.
+    """
+    if max_input_tokens < 0 or max_output_tokens < 0:
+        msg = "token caps must be >= 0"
+        raise ValueError(msg)
+    rates = rates_for_prompt(model_id, max_input_tokens)
+    total = _per_million(max_input_tokens, rates.input_per_mtok) + _per_million(
+        max_output_tokens, rates.output_per_mtok
     )
     return quantize_usd(total)
+
+
+def ensure_model_allowed(
+    model_id: str,
+    *,
+    ceiling: Decimal,
+    stop_ratio: Decimal,
+    max_input_tokens: int,
+    max_output_tokens: int,
+) -> Decimal:
+    """Refuse a model whose worst-case call does not fit between the stop line and the ceiling.
+
+    Returns the worst-case cost when the model is allowed.
+
+    Raises:
+        UnknownModelError: ``model_id`` is not a current priced model.
+        ModelNotAllowedError: One capped call could cross from the stop line
+            to the ceiling.
+    """
+    worst = worst_case_call_usd(
+        model_id,
+        max_input_tokens=max_input_tokens,
+        max_output_tokens=max_output_tokens,
+    )
+    stop_at = ceiling * stop_ratio
+    margin = ceiling - stop_at
+    if worst > margin:
+        raise ModelNotAllowedError(
+            f"{model_id} is not allowlisted at these limits. One call at "
+            f"{max_input_tokens} input tokens and {max_output_tokens} output tokens "
+            f"costs up to {format_usd(worst)} USD, and the margin between the stop "
+            f"line ({format_usd(stop_at)} USD) and the ceiling ({format_usd(ceiling)} USD) "
+            f"is {format_usd(margin)} USD. Use claude-haiku-5-5 or lower POC_MAX_INPUT_TOKENS."
+        )
+    return worst

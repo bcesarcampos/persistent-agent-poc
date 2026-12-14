@@ -7,12 +7,14 @@ from decimal import Decimal
 import pytest
 
 from poc_agent.pricing import (
-    ESTIMATED_OUTPUT_TOKENS,
+    MAX_OUTPUT_TOKENS,
+    ModelNotAllowedError,
     TokenUsage,
     UnknownModelError,
     cost_usd,
-    estimate_next_call_usd,
+    ensure_model_allowed,
     lookup_rates,
+    worst_case_call_usd,
 )
 
 
@@ -46,13 +48,20 @@ def test_sonnet_splits_cache_reads_and_writes_from_uncached_input() -> None:
 
 def test_unspecified_cache_write_uses_the_higher_write_rate() -> None:
     usage = TokenUsage(input_tokens=1_000_000, cache_write_other_tokens=1_000_000)
-    # Haiku 4.5 1-hour cache write is $2 / MTok, above the $1.25 5-minute rate.
-    assert cost_usd("claude-haiku-4-5", usage) == Decimal(2)
+    # Sonnet 5.5 1-hour cache write is $4 / MTok, above the $2.50 5-minute rate.
+    assert cost_usd("claude-sonnet-5-5", usage) == Decimal(4)
 
 
 def test_dated_snapshot_uses_the_base_model_row() -> None:
     usage = TokenUsage(input_tokens=1_000_000, output_tokens=0)
-    assert cost_usd("claude-haiku-4-5-20251001", usage) == cost_usd("claude-haiku-4-5", usage)
+    assert cost_usd("claude-haiku-5-5-20251001", usage) == cost_usd("claude-haiku-5-5", usage)
+
+
+def test_retired_model_is_not_priced() -> None:
+    with pytest.raises(UnknownModelError):
+        lookup_rates("claude-opus-4-1")
+    with pytest.raises(UnknownModelError):
+        lookup_rates("claude-sonnet-4-5")
 
 
 def test_unknown_model_is_refused() -> None:
@@ -66,18 +75,49 @@ def test_cache_tokens_cannot_exceed_input_tokens() -> None:
         cost_usd("claude-sonnet-5-5", usage)
 
 
-def test_estimate_uses_haiku_long_context_rate_and_the_output_cap() -> None:
-    rates = lookup_rates("claude-haiku-5-5")
-    assert rates.long_context is not None
-    expected_input = Decimal(32_000) * rates.long_context.input_per_mtok / Decimal(1_000_000)
-    expected_output = (
-        Decimal(ESTIMATED_OUTPUT_TOKENS) * rates.long_context.output_per_mtok / Decimal(1_000_000)
-    )
-    assert estimate_next_call_usd("claude-haiku-5-5") == (expected_input + expected_output).quantize(
-        Decimal("0.00000001")
+def test_worst_case_uses_the_input_cap_and_output_cap() -> None:
+    short = lookup_rates("claude-haiku-5-5")
+    expected_short = (
+        Decimal(100_000) * short.input_per_mtok + Decimal(MAX_OUTPUT_TOKENS) * short.output_per_mtok
+    ) / Decimal(1_000_000)
+    assert worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_000,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    ) == expected_short.quantize(Decimal("0.00000001"))
+    assert short.long_context is not None
+    long_rates = short.long_context
+    expected_long = (
+        Decimal(100_001) * long_rates.input_per_mtok
+        + Decimal(MAX_OUTPUT_TOKENS) * long_rates.output_per_mtok
+    ) / Decimal(1_000_000)
+    assert worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_001,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    ) == expected_long.quantize(Decimal("0.00000001"))
+
+
+def test_model_is_rejected_when_worst_case_exceeds_the_margin() -> None:
+    with pytest.raises(ModelNotAllowedError, match="not allowlisted"):
+        ensure_model_allowed(
+            "claude-sonnet-5-5",
+            ceiling=Decimal(1),
+            stop_ratio=Decimal("0.90"),
+            max_input_tokens=100_000,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        )
+    ensure_model_allowed(
+        "claude-haiku-5-5",
+        ceiling=Decimal(50),
+        stop_ratio=Decimal("0.90"),
+        max_input_tokens=100_000,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
     )
 
 
 def test_default_model_is_priced() -> None:
     lookup_rates("claude-haiku-5-5")
     lookup_rates("claude-sonnet-5-5")
+    lookup_rates("claude-opus-5-5")
+    lookup_rates("claude-fable-5-2")

@@ -25,6 +25,7 @@ def make_settings(data_dir: Path, **overrides: object) -> Settings:
         "run_cost_cap_usd": Decimal(2),
         "warn_ratio": Decimal("0.75"),
         "stop_ratio": Decimal("0.90"),
+        "max_input_tokens": 100_000,
         "data_dir": data_dir,
     }
     values.update(overrides)

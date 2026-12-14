@@ -10,9 +10,12 @@ from pathlib import Path
 
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_CEILING_USD = Decimal(50)
+MAX_CEILING_USD = Decimal(50)
 DEFAULT_RUN_CAP_USD = Decimal(2)
 DEFAULT_WARN_RATIO = Decimal("0.75")
 DEFAULT_STOP_RATIO = Decimal("0.90")
+MAX_STOP_RATIO = Decimal("0.90")
+DEFAULT_MAX_INPUT_TOKENS = 100_000
 DEFAULT_DATA_DIR = Path("data")
 
 _THREAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -35,6 +38,7 @@ class Settings:
     run_cost_cap_usd: Decimal
     warn_ratio: Decimal
     stop_ratio: Decimal
+    max_input_tokens: int
     data_dir: Path
 
     @classmethod
@@ -46,10 +50,15 @@ class Settings:
         stop_ratio = _decimal("POC_COST_STOP_RATIO", DEFAULT_STOP_RATIO)
         if ceiling <= 0:
             raise ConfigError("POC_COST_CEILING_USD must be greater than 0")
+        if ceiling > MAX_CEILING_USD:
+            raise ConfigError("POC_COST_CEILING_USD cannot be above 50")
         if run_cap <= 0:
             raise ConfigError("POC_RUN_COST_CAP_USD must be greater than 0")
+        if stop_ratio > MAX_STOP_RATIO:
+            raise ConfigError("POC_COST_STOP_RATIO cannot be above 0.90")
         if not (Decimal(0) < warn_ratio < stop_ratio <= Decimal(1)):
             raise ConfigError("Require 0 < POC_COST_WARN_RATIO < POC_COST_STOP_RATIO <= 1")
+        max_input_tokens = _positive_int("POC_MAX_INPUT_TOKENS", DEFAULT_MAX_INPUT_TOKENS)
         data_dir = Path(os.environ.get("POC_DATA_DIR", "") or DEFAULT_DATA_DIR)
         tracing = os.environ.get("LANGSMITH_TRACING", "") == "true"
         return cls(
@@ -62,6 +71,7 @@ class Settings:
             run_cost_cap_usd=run_cap,
             warn_ratio=warn_ratio,
             stop_ratio=stop_ratio,
+            max_input_tokens=max_input_tokens,
             data_dir=data_dir,
         )
 
@@ -98,6 +108,19 @@ def validate_thread_id(thread_id: str) -> str:
             "and must start with a letter or digit"
         )
     return thread_id
+
+
+def _positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a positive integer, got {raw!r}") from exc
+    if value <= 0:
+        raise ConfigError(f"{name} must be greater than 0")
+    return value
 
 
 def _decimal(name: str, default: Decimal) -> Decimal:

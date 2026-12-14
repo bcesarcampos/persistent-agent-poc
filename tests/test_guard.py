@@ -6,9 +6,14 @@ from decimal import Decimal
 
 import pytest
 
-from poc_agent.guard import CostCeilingError, CostGuard, cost_report
+from poc_agent.guard import (
+    CostCeilingError,
+    CostGuard,
+    approximate_text_tokens,
+    cost_report,
+)
 from poc_agent.ledger import Ledger
-from poc_agent.pricing import TokenUsage, estimate_next_call_usd, format_usd
+from poc_agent.pricing import MAX_OUTPUT_TOKENS, TokenUsage, format_usd, worst_case_call_usd
 from tests.fakes import make_settings
 
 
@@ -70,7 +75,11 @@ def test_missing_usage_records_the_estimate_instead_of_zero(tmp_path) -> None:
         usage=None,
     )
     assert recorded.estimated is True
-    assert recorded.cost_usd == estimate_next_call_usd("claude-haiku-5-5")
+    assert recorded.cost_usd == worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_000,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
     assert recorded.cost_usd > 0
 
 
@@ -98,15 +107,42 @@ def test_blocks_when_spend_is_at_the_stop_line(tmp_path) -> None:
     assert ledger.call_count() == 1
 
 
-def test_blocks_when_the_next_estimate_would_cross_the_stop_line(tmp_path) -> None:
+def test_blocks_when_the_next_worst_case_would_cross_the_stop_line(tmp_path) -> None:
     ledger = Ledger(tmp_path / "cost_ledger.sqlite")
-    estimate = estimate_next_call_usd("claude-haiku-5-5")
-    # Just under the $45 stop line, but not by enough to fit another call.
+    estimate = worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_000,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
+    # Just under the $45 stop line, but not by enough to fit another capped call.
     spent = Decimal(45) - (estimate / 2)
     _seed(ledger, format_usd(spent))
     guard = _guard(tmp_path, ledger)
-    with pytest.raises(CostCeilingError, match="estimated"):
+    with pytest.raises(CostCeilingError, match="worst-case"):
         guard.check_before_model_call("claude-haiku-5-5")
+
+
+def test_recorded_usage_at_the_stop_line_aborts(tmp_path) -> None:
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    _seed(ledger, "44")
+    guard = _guard(tmp_path, ledger)
+    with pytest.raises(CostCeilingError, match="aborted"):
+        guard.record_model_call(
+            configured_model="claude-haiku-5-5",
+            response_model=None,
+            usage=TokenUsage(input_tokens=10_000_000, output_tokens=100),
+        )
+    assert ledger.total_usd() >= Decimal(45)
+    assert '"level": "stop"' in (tmp_path / "alerts" / "latest.json").read_text(encoding="utf-8")
+
+
+def test_input_cap_refuses_before_a_call(tmp_path) -> None:
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    guard = _guard(tmp_path, ledger)
+    assert approximate_text_tokens("x" * 300_000) == 100_000
+    guard.enforce_input_cap(100_000)
+    with pytest.raises(CostCeilingError, match="POC_MAX_INPUT_TOKENS"):
+        guard.enforce_input_cap(100_001)
 
 
 def test_per_run_cap_blocks_even_when_the_ceiling_has_room(tmp_path) -> None:
