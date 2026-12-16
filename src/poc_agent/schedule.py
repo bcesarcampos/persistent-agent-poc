@@ -35,6 +35,7 @@ class TickResult:
     output_path: Path | None
     content_hash: str | None
     detail: str
+    feed_failures: tuple[str, ...] = ()
 
 
 def content_hash(feed_id: str, *, opener: Opener | None = None) -> str:
@@ -133,6 +134,7 @@ def tick(
         output_path=result.output_path,
         content_hash=digest,
         detail=detail,
+        feed_failures=result.feed_failures,
     )
 
 

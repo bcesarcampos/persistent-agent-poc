@@ -21,6 +21,8 @@ from poc_agent.pricing import ModelNotAllowedError, UnknownModelError
 from poc_agent.report import render
 from poc_agent.schedule import tick
 
+FEED_FAILURE_EXIT = 3
+
 
 def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     """Run the CLI. Returns a process exit code."""
@@ -96,8 +98,11 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
 
     if args.command == "schedule":
         output = "" if scheduled.output_path is None else str(scheduled.output_path)
+        feed_failed = (not scheduled.reused and not scheduled.paid) or bool(scheduled.feed_failures)
         if not scheduled.reused and not scheduled.paid:
             print(scheduled.detail, file=sys.stderr)
+        for line in scheduled.feed_failures:
+            print(line, file=sys.stderr)
         sys.stdout.write(
             "\n".join(
                 [
@@ -109,7 +114,7 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
             )
             + "\n"
         )
-        return 0
+        return FEED_FAILURE_EXIT if feed_failed else 0
 
     if args.command == "smoke":
         sys.stdout.write(
@@ -124,6 +129,9 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
         )
         return 0
 
+    if result.feed_failures:
+        for line in result.feed_failures:
+            print(line, file=sys.stderr)
     sys.stdout.write(
         "\n".join(
             [
@@ -136,7 +144,7 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
         )
         + "\n"
     )
-    return 0
+    return FEED_FAILURE_EXIT if result.feed_failures else 0
 
 
 if __name__ == "__main__":

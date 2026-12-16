@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Self
 
 from langchain_core.messages import AIMessage
 
@@ -147,6 +148,71 @@ def test_large_usage_under_the_stop_line_exits_2(tmp_path, monkeypatch, capsys) 
     assert "aborted" in captured.err
     assert (tmp_path / "alerts" / "latest.json").is_file()
     assert list((tmp_path / "runs").glob("**/*.md")) == [] if (tmp_path / "runs").exists() else True
+
+
+def test_run_exits_3_when_a_feed_fails(tmp_path, monkeypatch, capsys) -> None:
+    import urllib.error
+
+    from poc_agent.agent import run_thread as real_run
+
+    _use_data_dir(monkeypatch, tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "present")
+
+    class _Body:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self.status = 200
+
+        def read(self, size: int = -1) -> bytes:
+            if size < 0:
+                return self._payload
+            return self._payload[:size]
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+    class _Opener:
+        def __call__(self, request, timeout):  # type: ignore[no-untyped-def]
+            if "arxiv.org" in request.full_url:
+                raise urllib.error.URLError("temporary failure")
+            return _Body(b"hn-ok")
+
+    model = ScriptedChatModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "read_public_feed",
+                        "args": {"feed_id": "arxiv"},
+                        "id": "c1",
+                        "type": "tool_call",
+                    }
+                ],
+                usage_metadata=usage(),
+            ),
+            AIMessage(content="The arxiv feed failed.", usage_metadata=usage()),
+        ]
+    )
+
+    def _run(*, settings, thread_id, job):  # type: ignore[no-untyped-def]
+        return real_run(
+            settings=settings,
+            thread_id=thread_id,
+            job=job,
+            model=model,
+            opener=_Opener(),
+        )
+
+    monkeypatch.setattr("poc_agent.cli.run_thread", _run)
+    code = main(["run", "--thread", "thread-1"], load_env=False)
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "Error: GET failed for feed arxiv" in captured.err
+    assert "thread_id=thread-1" in captured.out
 
 
 def test_smoke_without_a_key_exits_1(tmp_path, monkeypatch, capsys) -> None:

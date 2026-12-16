@@ -16,7 +16,7 @@ CRON_TZ=America/Sao_Paulo
 0 8 * * * cd /path/to/persistent-agent-poc && uv run poc-agent schedule --once --thread research-watcher
 ```
 
-`poc-agent schedule --once` fetches the configured feeds, hashes them, and reuses the previous summary when every hash matches. A changed feed runs the existing agent through the cost guard. A feed that fails to load is logged in `data/schedule.log`, skips the model, and is retried on the next run.
+`poc-agent schedule --once` fetches the configured feeds, hashes them, and reuses the previous summary when every hash matches. A changed feed runs the existing agent through the cost guard. A feed that fails to load is logged in `data/schedule.log`, skips the model, prints the failure on stderr, and exits 3 so cron can flag it. The next run fetches again. A cost-guard stop still exits 2. `poc-agent run` exits 3 when `read_public_feed` returns an `Error:` result.
 
 ## Cost report
 

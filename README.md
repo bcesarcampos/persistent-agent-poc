@@ -89,9 +89,10 @@ Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command finished. `poc-agent cost` always uses 0 and prints `status=ok`, `warn`, or `stop`. |
+| 0 | The command finished. `poc-agent cost` and `poc-agent report` always use 0 and print `status=ok`, `warn`, or `stop`. |
 | 1 | Configuration or startup error: missing API key, unknown or non-allowlisted model, bad thread id, or a ceiling or ratio above the hard limit. |
 | 2 | The cost guard stopped the run. A `COST ALERT` is on stderr and under `data/alerts/`. |
+| 3 | A feed failed. `poc-agent schedule --once` logs `data/schedule.log`, skips the model, and prints the failure on stderr. `poc-agent run` prints each `Error:` tool result on stderr. Cron can treat any non-zero status as a failure. |
 
 `poc-agent cost` prints spend, the ceiling, the warn and stop lines, the per-run cap, and the latest alert. It does not call a model. Deep Agents' summarization middleware is disabled so a summary cannot call the model outside the guard.
 
@@ -163,4 +164,4 @@ uv run poc-agent schedule --once --thread demo-1
 
 `poc-agent smoke` makes one short live completion (`Reply with the single word ok.`) through the same guard and ledger. It does not fetch feeds or resume a research thread. Use it to confirm the API key before a full run.
 
-`demo-1` is the checkpoint id. Running it again continues that thread. The summary path is printed as `output=`. A stop by the cost guard prints a `COST ALERT` on stderr, writes `data/alerts/latest.json`, and exits 2.
+`demo-1` is the checkpoint id. Running it again continues that thread. The summary path is printed as `output=`. A stop by the cost guard prints a `COST ALERT` on stderr, writes `data/alerts/latest.json`, and exits 2. A failed feed exits 3.
