@@ -89,24 +89,25 @@ def tick(
     detail = json.dumps({"feeds": hashes}, sort_keys=True)
     snapshot = _latest_snapshot(ledger)
     if snapshot is not None and snapshot[0] == hashes and snapshot[1]:
-        output_path = snapshot[1]
-        ledger.record_trigger(
-            schedule_id=SCHEDULE_ID,
-            thread_id=thread_id,
-            content_hash=digest,
-            reused=1,
-            paid=0,
-            output_path=output_path,
-            detail=detail,
-        )
-        return TickResult(
-            thread_id=thread_id,
-            reused=True,
-            paid=False,
-            output_path=Path(output_path),
-            content_hash=digest,
-            detail=detail,
-        )
+        output_path = Path(snapshot[1])
+        if output_path.is_file():
+            ledger.record_trigger(
+                schedule_id=SCHEDULE_ID,
+                thread_id=thread_id,
+                content_hash=digest,
+                reused=1,
+                paid=0,
+                output_path=str(output_path),
+                detail=detail,
+            )
+            return TickResult(
+                thread_id=thread_id,
+                reused=True,
+                paid=False,
+                output_path=output_path,
+                content_hash=digest,
+                detail=detail,
+            )
 
     if model is None and model_factory is not None:
         model = model_factory()

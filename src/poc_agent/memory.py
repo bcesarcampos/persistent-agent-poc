@@ -1,7 +1,7 @@
 """Cross-thread file memory of sources the watcher already reported.
 
-The harness writes ``data/memory/reported.json``. The model is not given a
-tool that writes this file. A later paid run is told, in the user message
+The harness writes ``data/memory/reported.json`` by renaming a temporary file
+in the same directory. The model is not given a tool that writes this file. A later paid run is told, in the user message
 only, to leave stored source URLs out of the new summary and not to label
 them as previously reported. The harness then deletes those URLs from the
 summary it stores. The memory file keeps them.
@@ -10,6 +10,7 @@ summary it stores. The memory file keeps them.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,5 +115,8 @@ def append_report(
             "output_path": str(output_path),
         }
     )
-    path.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(records, indent=2) + "\n"
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    os.replace(temporary, path)
     return path

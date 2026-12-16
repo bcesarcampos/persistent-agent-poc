@@ -127,6 +127,35 @@ def test_later_thread_omits_stored_source_urls(tmp_path) -> None:
     assert alpha_tools == {"read_public_feed"}
 
 
+def test_reported_json_is_replaced_atomically(tmp_path, monkeypatch) -> None:
+    import os
+
+    from poc_agent.memory import append_report
+
+    replaced: dict[str, Path] = {}
+    real_replace = os.replace
+
+    def spy(src: str, dst: str) -> None:
+        replaced["src"] = Path(src)
+        replaced["dst"] = Path(dst)
+        assert Path(src).is_file()
+        real_replace(src, dst)
+
+    monkeypatch.setattr("poc_agent.memory.os.replace", spy)
+    path = append_report(
+        tmp_path,
+        thread_id="alpha",
+        feeds={"arxiv": "hash"},
+        source_urls=["https://example.test/one"],
+        summary="Persistent agents.",
+        output_path=tmp_path / "summary.md",
+    )
+    assert replaced["dst"] == path
+    assert replaced["src"] != path
+    assert not replaced["src"].exists()
+    assert json.loads(path.read_text(encoding="utf-8"))[0]["summary"] == "Persistent agents."
+
+
 def test_strip_reported_url_does_not_leave_an_empty_markdown_link() -> None:
     from poc_agent.memory import strip_reported_urls
 
