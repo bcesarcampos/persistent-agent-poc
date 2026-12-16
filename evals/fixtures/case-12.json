@@ -1,0 +1,16 @@
+{
+  "id": "case-12",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-12/arxiv\n\nFixture note for case-12 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-12/hackernews\n\nFixture note for case-12 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "offline graders"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for offline graders. offline graders Sources: https://example.test/case-12/arxiv https://example.test/case-12/hackernews.",
+  "prompt_variant": "Prompt-change summary for offline graders. offline graders Sources: https://example.test/case-12/arxiv https://example.test/case-12/hackernews.",
+  "model_variant": "Model-output summary for offline graders. offline graders Sources: https://example.test/case-12/arxiv https://example.test/case-12/hackernews."
+}

@@ -1,7 +1,7 @@
 """Cross-thread file memory of sources the watcher already reported.
 
-The harness writes ``data/memory/reported.json``. The model is not given a
-tool that writes this file. A later paid run is told, in the user message
+The harness writes ``data/memory/reported.json`` by renaming a temporary file
+in the same directory. The model is not given a tool that writes this file. A later paid run is told, in the user message
 only, to leave stored source URLs out of the new summary and not to label
 them as previously reported. The harness then deletes those URLs from the
 summary it stores. The memory file keeps them.
@@ -10,6 +10,7 @@ summary it stores. The memory file keeps them.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,11 +75,21 @@ def model_input(job: str, urls: list[str]) -> str:
 
 
 def strip_reported_urls(text: str, urls: list[str]) -> str:
-    """Remove stored source URLs from a summary. Do not insert a label."""
+    """Remove stored source URLs from a summary. Do not insert a label.
+
+    A markdown link whose target is a stored URL becomes its title as plain
+    text. An empty title is dropped, so the summary does not keep ``[title]()``.
+    """
     cleaned = text
     for url in sorted({url for url in urls if url}, key=len, reverse=True):
+        link = re.compile(r"\[([^\]]*)\]\(\s*" + re.escape(url) + r"\s*\)")
+        cleaned = link.sub(_markdown_title, cleaned)
         cleaned = cleaned.replace(url, "")
-    return cleaned
+    return re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, cleaned)
+
+
+def _markdown_title(match: re.Match[str]) -> str:
+    return match.group(1).strip()
 
 
 def append_report(
@@ -104,5 +115,8 @@ def append_report(
             "output_path": str(output_path),
         }
     )
-    path.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(records, indent=2) + "\n"
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    os.replace(temporary, path)
     return path

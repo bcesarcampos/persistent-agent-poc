@@ -324,6 +324,60 @@ def test_failed_fetch_skips_the_model_and_keeps_the_snapshot(tmp_path) -> None:
     assert ledger.list_triggers()[0].content_hash == snapshot
 
 
+def test_missing_summary_file_is_not_reused(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    opener = _Opener()
+    built = {"n": 0}
+
+    def factory() -> ScriptedChatModel:
+        built["n"] += 1
+        return ScriptedChatModel(responses=[_answer(f"answer {built['n']}")])
+
+    first = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert first.output_path is not None
+    first.output_path.unlink()
+    second = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert second.reused is False
+    assert second.paid is True
+    assert built["n"] == 2
+    assert second.output_path is not None
+    assert second.output_path.is_file()
+    assert second.output_path != first.output_path
+
+
+def test_schedule_cli_exits_3_when_a_feed_fails(tmp_path, monkeypatch, capsys) -> None:
+    from poc_agent.feeds import FeedFetchError
+
+    monkeypatch.setenv("POC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+
+    def _fetch(feed_id, *, opener=None, timeout=15):  # type: ignore[no-untyped-def]
+        raise FeedFetchError(f"GET failed for feed {feed_id}")
+
+    monkeypatch.setattr("poc_agent.schedule.fetch_feed", _fetch)
+    code = main(["schedule", "--once", "--thread", "thread-1"], load_env=False)
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "GET failed for feed arxiv" in captured.err
+    assert (tmp_path / "schedule.log").is_file()
+
+
+def test_schedule_cli_exits_2_when_the_cost_guard_stops(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("POC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _record_sample_call(Ledger(tmp_path / "cost_ledger.sqlite"), invocation_id="old", cost="45")
+
+    def _fetch(feed_id, *, opener=None, timeout=15):  # type: ignore[no-untyped-def]
+        return f"source_url: https://example.test/{feed_id}\n\nbody"
+
+    monkeypatch.setattr("poc_agent.schedule.fetch_feed", _fetch)
+    code = main(["schedule", "--once", "--thread", "thread-1"], load_env=False)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "COST ALERT (stop)" in captured.err
+
+
 def test_schedule_runs_at_eight_am_sao_paulo() -> None:
     assert SCHEDULE_TZ == "America/Sao_Paulo"
     assert SCHEDULE_CRON == "0 8 * * *"

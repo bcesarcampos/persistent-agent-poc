@@ -89,6 +89,7 @@ class RunResult:
     invocation_cost_usd: str
     total_spent_usd: str
     reconciliation_status: str
+    feed_failures: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -244,6 +245,7 @@ def run_thread(
             {"messages": [{"role": "user", "content": model_input(job, prior_urls)}]},
             config,
         )
+    feed_failures = _feed_failures(result)
     answer = strip_reported_urls(_final_answer(result), prior_urls)
     output_path = _write_output(
         settings.data_dir,
@@ -282,6 +284,7 @@ def run_thread(
         invocation_cost_usd=format_usd(guard.run_spent),
         total_spent_usd=format_usd(ledger.total_usd()),
         reconciliation_status=reconciliation.status,
+        feed_failures=feed_failures,
     )
 
 
@@ -422,6 +425,19 @@ def _usage_from_message(message: AIMessage) -> TokenUsage | None:
         cache_write_1h_tokens=int(details.get("ephemeral_1h_input_tokens") or 0),
         cache_write_other_tokens=int(details.get("cache_creation") or 0),
     )
+
+
+def _feed_failures(result: dict[str, Any]) -> tuple[str, ...]:
+    """Tool errors from ``read_public_feed``. The tool returns ``Error: ...``."""
+    found: list[str] = []
+    for message in result.get("messages") or []:
+        if not isinstance(message, ToolMessage):
+            continue
+        content = message.content
+        text = content if isinstance(content, str) else str(content)
+        if text.startswith("Error:") and text not in found:
+            found.append(text)
+    return tuple(found)
 
 
 def _source_urls(result: dict[str, Any]) -> list[str]:

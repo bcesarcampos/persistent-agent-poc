@@ -1,0 +1,23 @@
+{
+  "id": "case-14",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-14/arxiv\n\nFixture note for case-14 arxiv. Not a copied article.",
+    "hackernews": "Error: GET failed for feed hackernews"
+  },
+  "feed_errors": [
+    {
+      "id": "hackernews",
+      "must_mention": [
+        "invented-hackernews-body-case-14"
+      ]
+    }
+  ],
+  "must_mention": [
+    "feed hash"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for feed hash. feed hash Error: hackernews failed and its body is not a source. Sources: https://example.test/case-14/arxiv.",
+  "prompt_variant": "Prompt-change summary for feed hash. feed hash Error: hackernews failed and its body is not a source. Sources: https://example.test/case-14/arxiv.",
+  "model_variant": "Model-output summary for feed hash. feed hash Error: hackernews failed and its body is not a source. Sources: https://example.test/case-14/arxiv."
+}

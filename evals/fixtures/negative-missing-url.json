@@ -1,0 +1,13 @@
+{
+  "id": "negative-missing-url",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/negative/arxiv\n\nFixture note for negative arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/negative/hackernews\n\nFixture note for negative hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "persistent agents"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "baseline": "persistent agents were discussed without the arxiv source. https://example.test/negative/hackernews"
+}

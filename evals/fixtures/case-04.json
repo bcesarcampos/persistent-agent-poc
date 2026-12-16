@@ -1,0 +1,16 @@
+{
+  "id": "case-04",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-04/arxiv\n\nFixture note for case-04 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-04/hackernews\n\nFixture note for case-04 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "cost guard"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for cost guard. cost guard Sources: https://example.test/case-04/arxiv https://example.test/case-04/hackernews.",
+  "prompt_variant": "Prompt-change summary for cost guard. cost guard Sources: https://example.test/case-04/arxiv https://example.test/case-04/hackernews.",
+  "model_variant": "Model-output summary for cost guard. cost guard Sources: https://example.test/case-04/arxiv https://example.test/case-04/hackernews."
+}

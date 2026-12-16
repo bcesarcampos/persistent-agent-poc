@@ -1,0 +1,16 @@
+{
+  "id": "case-05",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-05/arxiv\n\nFixture note for case-05 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-05/hackernews\n\nFixture note for case-05 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "scheduled reuse"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for scheduled reuse. scheduled reuse Sources: https://example.test/case-05/arxiv https://example.test/case-05/hackernews.",
+  "prompt_variant": "Prompt-change summary for scheduled reuse. scheduled reuse Sources: https://example.test/case-05/arxiv https://example.test/case-05/hackernews.",
+  "model_variant": "Model-output summary for scheduled reuse. scheduled reuse Sources: https://example.test/case-05/arxiv https://example.test/case-05/hackernews."
+}

@@ -1,0 +1,16 @@
+{
+  "id": "case-16",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-16/arxiv\n\nFixture note for case-16 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-16/hackernews\n\nFixture note for case-16 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "resume evidence"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for resume evidence. resume evidence Sources: https://example.test/case-16/arxiv https://example.test/case-16/hackernews.",
+  "prompt_variant": "Prompt-change summary for resume evidence. resume evidence Sources: https://example.test/case-16/arxiv https://example.test/case-16/hackernews.",
+  "model_variant": "Model-output summary for resume evidence. resume evidence Sources: https://example.test/case-16/arxiv https://example.test/case-16/hackernews."
+}

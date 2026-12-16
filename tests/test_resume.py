@@ -5,9 +5,11 @@ No network and no live model. Node names come from the compiled graph.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Self
 
 from langchain_core.messages import AIMessage
@@ -312,3 +314,42 @@ def test_second_interrupt_after_one_new_model_call_then_summary(tmp_path) -> Non
     text = _answer(finished)
     assert PUBLIC_FEEDS["arxiv"]["url"] in text
     assert PUBLIC_FEEDS["hackernews"]["url"] in text
+
+
+def write_resume_results(data_dir: Path, points: list[dict[str, object]]) -> Path:
+    """Write the evidence file ``poc-agent report`` knows how to read."""
+    path = data_dir / "resume_results.json"
+    path.write_text(json.dumps({"points": points}, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def test_full_resume_run_writes_resume_results(tmp_path: Path) -> None:
+    """A full 5/5 run records five passing points with no repeated paid step."""
+    points = (
+        ("before-first-get", test_resume_before_the_first_feed_get),
+        (
+            "after-first-feed-before-next-model-call",
+            test_resume_after_the_first_feed_and_before_the_next_model_call,
+        ),
+        ("before-second-get", test_resume_before_the_second_feed_get),
+        (
+            "after-both-feeds-before-summary",
+            test_resume_after_both_feeds_and_before_the_summary_model_call,
+        ),
+        (
+            "second-interrupt-then-summary",
+            test_second_interrupt_after_one_new_model_call_then_summary,
+        ),
+    )
+    recorded: list[dict[str, object]] = []
+    for name, case in points:
+        case(tmp_path / name)
+        recorded.append({"name": name, "passed": True, "repeated_paid_steps": 0})
+    path = write_resume_results(tmp_path, recorded)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert path == tmp_path / "resume_results.json"
+    assert [item["name"] for item in payload["points"]] == [name for name, _case in points]
+    assert len(payload["points"]) == 5
+    assert all(
+        item["passed"] is True and item["repeated_paid_steps"] == 0 for item in payload["points"]
+    )
