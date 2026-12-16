@@ -9,12 +9,15 @@ profile hides it from the model along with every mutating built-in.
 Checkpoint state is keyed by ``thread_id`` in a SQLite database under the data
 directory. A later ``poc-agent run --thread`` on the same id continues that
 thread instead of starting a blank conversation.
+
+After a paid run the harness writes file memory under ``data/memory/``. That
+write is not a model tool. A later run omits source URLs already stored there.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,7 +26,7 @@ from typing import Any
 from uuid import uuid4
 
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Checkpointer
 
@@ -36,6 +39,13 @@ from poc_agent.guard import (
     approximate_text_tokens,
 )
 from poc_agent.ledger import Ledger
+from poc_agent.memory import (
+    append_report,
+    model_input,
+    source_urls_from_text,
+    stored_source_urls,
+    strip_reported_urls,
+)
 from poc_agent.pricing import (
     MAX_OUTPUT_TOKENS,
     TokenUsage,
@@ -185,8 +195,13 @@ def run_thread(
     model: Any | None = None,
     opener: Opener | None = None,
     interrupt_on: dict[str, bool] | None = None,
+    feed_hashes: Mapping[str, str] | None = None,
 ) -> RunResult:
     """Check the guard, run one turn on ``thread_id``, and write a local summary.
+
+    When file memory already lists source URLs, those URLs are named in the
+    model input and then removed from the summary that is written. The memory
+    file keeps them. ``feed_hashes`` is the tick's pre-model digest map.
 
     Raises:
         CostCeilingError: The guard stopped the run before a model call.
@@ -224,8 +239,12 @@ def run_thread(
             "configurable": {"thread_id": thread_id},
             "recursion_limit": 50,
         }
-        result = agent.invoke({"messages": [{"role": "user", "content": job}]}, config)
-    answer = _final_answer(result)
+        prior_urls = stored_source_urls(settings.data_dir)
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": model_input(job, prior_urls)}]},
+            config,
+        )
+    answer = strip_reported_urls(_final_answer(result), prior_urls)
     output_path = _write_output(
         settings.data_dir,
         thread_id=thread_id,
@@ -233,6 +252,14 @@ def run_thread(
         answer=answer,
         invocation_cost=guard.run_spent,
         total_spent=ledger.total_usd(),
+    )
+    append_report(
+        settings.data_dir,
+        thread_id=thread_id,
+        feeds=dict(feed_hashes or {}),
+        source_urls=_source_urls(result),
+        summary=answer,
+        output_path=output_path,
     )
     reconciliation = reconcile_invocation(
         root_run_id=guard.langsmith_root_run_id,
@@ -397,6 +424,20 @@ def _usage_from_message(message: AIMessage) -> TokenUsage | None:
     )
 
 
+def _source_urls(result: dict[str, Any]) -> list[str]:
+    """Source URLs from tool messages only, not from the model's own answer."""
+    found: list[str] = []
+    for message in result.get("messages") or []:
+        if not isinstance(message, ToolMessage):
+            continue
+        content = message.content
+        text = content if isinstance(content, str) else str(content)
+        for url in source_urls_from_text(text):
+            if url not in found:
+                found.append(url)
+    return found
+
+
 def _final_answer(result: dict[str, Any]) -> str:
     messages = result.get("messages") or []
     for message in reversed(messages):
@@ -419,7 +460,7 @@ def _write_output(
 ) -> Path:
     from poc_agent.pricing import format_usd
 
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     directory = data_dir / "runs" / thread_id
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{stamp}.md"

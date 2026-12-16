@@ -49,6 +49,25 @@ class ReconciliationRow:
     detail: str
 
 
+@dataclass(frozen=True)
+class TriggerRow:
+    """One schedule tick recorded for the reuse metric.
+
+    ``reused`` and ``paid`` are 0 or 1. A row with no ``content_hash`` is a
+    failed fetch: it is not a snapshot and it is not a reuse.
+    """
+
+    id: int
+    created_at: str
+    schedule_id: str
+    thread_id: str
+    content_hash: str | None
+    reused: int
+    paid: int
+    output_path: str | None
+    detail: str | None
+
+
 class Ledger:
     """Append-only spend ledger in a single SQLite file."""
 
@@ -95,6 +114,17 @@ class Ledger:
                     langsmith_cost_usd TEXT,
                     status TEXT NOT NULL,
                     detail TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS schedule_triggers (
+                    id INTEGER PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    schedule_id TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    content_hash TEXT,
+                    reused INTEGER NOT NULL,
+                    paid INTEGER NOT NULL,
+                    output_path TEXT,
+                    detail TEXT
                 );
                 """
             )
@@ -209,6 +239,64 @@ class Ledger:
                     detail,
                 ),
             )
+
+    def record_trigger(
+        self,
+        *,
+        schedule_id: str,
+        thread_id: str,
+        content_hash: str | None,
+        reused: int,
+        paid: int,
+        output_path: str | None,
+        detail: str | None,
+    ) -> None:
+        """Append one schedule tick. This does not change ``calls`` or spend."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO schedule_triggers (
+                    created_at, schedule_id, thread_id, content_hash,
+                    reused, paid, output_path, detail
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now(),
+                    schedule_id,
+                    thread_id,
+                    content_hash,
+                    1 if reused else 0,
+                    1 if paid else 0,
+                    output_path,
+                    detail,
+                ),
+            )
+
+    def list_triggers(self) -> list[TriggerRow]:
+        """Schedule ticks in insertion order."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, created_at, schedule_id, thread_id, content_hash,
+                       reused, paid, output_path, detail
+                FROM schedule_triggers
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        return [
+            TriggerRow(
+                id=int(row["id"]),
+                created_at=row["created_at"],
+                schedule_id=row["schedule_id"],
+                thread_id=row["thread_id"],
+                content_hash=row["content_hash"],
+                reused=int(row["reused"]),
+                paid=int(row["paid"]),
+                output_path=row["output_path"],
+                detail=row["detail"],
+            )
+            for row in rows
+        ]
 
     def total_usd(self) -> Decimal:
         """Sum of every recorded call."""

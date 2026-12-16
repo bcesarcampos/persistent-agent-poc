@@ -2,7 +2,8 @@
 
 ``poc-agent run --thread <id>`` resumes that checkpoint thread and writes a
 summary under the data directory. ``poc-agent cost`` prints spend versus the
-ceiling and does not call a model.
+ceiling and does not call a model. ``poc-agent schedule --once --thread <id>``
+runs one tick and exits. Cron holds the clock; this process does not.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from poc_agent.config import ConfigError, Settings, load_dotenv
 from poc_agent.guard import CostCeilingError, cost_report
 from poc_agent.ledger import Ledger
 from poc_agent.pricing import ModelNotAllowedError, UnknownModelError
+from poc_agent.schedule import tick
 
 
 def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
@@ -33,6 +35,23 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     )
 
     subparsers.add_parser("cost", help="print local spend versus the ceiling")
+
+    schedule_parser = subparsers.add_parser(
+        "schedule",
+        help="run one research tick and exit (a local crontab calls this)",
+    )
+    schedule_parser.add_argument(
+        "--once",
+        action="store_true",
+        required=True,
+        help="run exactly one tick and exit",
+    )
+    schedule_parser.add_argument("--thread", required=True, help="checkpoint thread id")
+    schedule_parser.add_argument(
+        "--job",
+        default=DEFAULT_JOB,
+        help="user message when the tick calls the model (default: the summary job)",
+    )
     subparsers.add_parser(
         "smoke",
         help="one short live model call to verify the API key and the cost guard",
@@ -53,6 +72,8 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     try:
         if args.command == "smoke":
             smoked = smoke_call(settings)
+        elif args.command == "schedule":
+            scheduled = tick(settings=settings, thread_id=args.thread, job=args.job)
         else:
             result = run_thread(settings=settings, thread_id=args.thread, job=args.job)
     except CostCeilingError:
@@ -60,6 +81,23 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     except (MissingCredentialError, ConfigError, UnknownModelError, ModelNotAllowedError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
+    if args.command == "schedule":
+        output = "" if scheduled.output_path is None else str(scheduled.output_path)
+        if not scheduled.reused and not scheduled.paid:
+            print(scheduled.detail, file=sys.stderr)
+        sys.stdout.write(
+            "\n".join(
+                [
+                    f"thread_id={scheduled.thread_id}",
+                    f"output={output}",
+                    f"reused={str(scheduled.reused).lower()}",
+                    f"paid={str(scheduled.paid).lower()}",
+                ]
+            )
+            + "\n"
+        )
+        return 0
 
     if args.command == "smoke":
         sys.stdout.write(

@@ -4,7 +4,7 @@ Read-only proof of concept for a persistent research-watcher agent, built with t
 
 The point of this repository is to evaluate persistent-agent patterns: checkpoint and resume, scheduled runs that reuse prior results, file memory, evals, and cost. Those patterns may later inform the owner's separate cto-os system. This repository must never touch cto-os.
 
-PR2 adds the minimal agent, the SQLite checkpointer, LangSmith tracing, and the cost guard. Scheduling, file memory, and evals stay in later PRs. Tests never call a model or the network.
+PR2 adds the minimal agent, the SQLite checkpointer, LangSmith tracing, and the cost guard. PR3 adds one local schedule tick, file memory under `data/memory/`, and the five resume tests. Evals stay in a later PR. Tests never call a model or the network.
 
 ## Approved window
 
@@ -49,7 +49,7 @@ src/poc_agent/          agent, CLI, price table, cost guard
 instructions.md         system prompt for the research watcher
 skills/                 agent skills (empty until a later PR)
 evals/                  LangSmith dataset and offline evals (PR4)
-scripts/                schedule runner and cost report (later PRs)
+scripts/                local crontab example (cost report is PR4)
 docs/decision-report.md evidence report (PR5)
 tests/                  local tests; no model or network calls
 ```
@@ -145,7 +145,10 @@ uv run poc-agent smoke
 uv run poc-agent run --thread demo-1
 uv run poc-agent cost
 uv run poc-agent run --thread demo-1 --job "what changed since the last summary?"
+uv run poc-agent schedule --once --thread demo-1
 ```
+
+`poc-agent schedule --once` runs a single tick and exits. When the feed hashes match the last snapshot it prints `reused=true` and does not call the model. The daily 08:00 America/Sao_Paulo crontab is an example in `scripts/README.md`. This repository does not install that job and CI does not schedule it.
 
 `poc-agent smoke` makes one short live completion (`Reply with the single word ok.`) through the same guard and ledger. It does not fetch feeds or resume a research thread. Use it to confirm the API key before a full run.
 
