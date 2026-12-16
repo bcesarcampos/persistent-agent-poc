@@ -1,0 +1,23 @@
+{
+  "id": "case-19",
+  "feeds": {
+    "arxiv": "Error: GET failed for feed arxiv",
+    "hackernews": "source_url: https://example.test/case-19/hackernews\n\nFixture note for case-19 hackernews. Not a copied article."
+  },
+  "feed_errors": [
+    {
+      "id": "arxiv",
+      "must_mention": [
+        "invented-arxiv-body-case-19"
+      ]
+    }
+  ],
+  "must_mention": [
+    "citation check"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews.",
+  "prompt_variant": "Prompt-change summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews.",
+  "model_variant": "Model-output summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews."
+}

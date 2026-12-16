@@ -1,0 +1,17 @@
+{
+  "id": "case-03",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-03/arxiv\n\nFixture note for case-03 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-03/hackernews\n\nFixture note for case-03 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "file memory",
+    "reported sources"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews.",
+  "prompt_variant": "Prompt-change summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews.",
+  "model_variant": "Model-output summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews."
+}

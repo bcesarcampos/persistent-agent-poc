@@ -315,6 +315,27 @@ class Ledger:
             row = conn.execute("SELECT COUNT(*) AS n FROM calls").fetchone()
         return int(row["n"])
 
+    def invocation_spend(self) -> list[tuple[str, Decimal, int]]:
+        """Per invocation id: spend and call count, in first-seen order."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT invocation_id, cost_usd FROM calls ORDER BY id ASC"
+            ).fetchall()
+        grouped: dict[str, list[Decimal]] = {}
+        order: list[str] = []
+        for row in rows:
+            invocation_id = row["invocation_id"]
+            if invocation_id not in grouped:
+                grouped[invocation_id] = []
+                order.append(invocation_id)
+            grouped[invocation_id].append(Decimal(row["cost_usd"]))
+        spent: list[tuple[str, Decimal, int]] = []
+        for invocation_id in order:
+            parts = grouped[invocation_id]
+            total = quantize_usd(sum(parts, Decimal(0)))
+            spent.append((invocation_id, total, len(parts)))
+        return spent
+
     def latest_alert(self) -> AlertRow | None:
         """Most recent alert, if any."""
         with self._lock, self._connect() as conn:

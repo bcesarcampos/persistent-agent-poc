@@ -4,7 +4,7 @@ Read-only proof of concept for a persistent research-watcher agent, built with t
 
 The point of this repository is to evaluate persistent-agent patterns: checkpoint and resume, scheduled runs that reuse prior results, file memory, evals, and cost. Those patterns may later inform the owner's separate cto-os system. This repository must never touch cto-os.
 
-PR2 adds the minimal agent, the SQLite checkpointer, LangSmith tracing, and the cost guard. PR3 adds one local schedule tick, file memory under `data/memory/`, and the five resume tests. Evals stay in a later PR. Tests never call a model or the network.
+PR2 adds the minimal agent, the SQLite checkpointer, LangSmith tracing, and the cost guard. PR3 adds one local schedule tick, file memory under `data/memory/`, and the five resume tests. PR4 adds 20 offline eval fixtures, deterministic graders, `poc-agent report`, and a one-time read-only LangSmith cost query that CI does not run. Tests never call a model or the network.
 
 ## Approved window
 
@@ -48,8 +48,8 @@ Out of scope:
 src/poc_agent/          agent, CLI, price table, cost guard
 instructions.md         system prompt for the research watcher
 skills/                 agent skills (empty until a later PR)
-evals/                  LangSmith dataset and offline evals (PR4)
-scripts/                local crontab example (cost report is PR4)
+evals/                  20 offline fixtures, graders, and the two prompt texts
+scripts/                local crontab example and the one-time LangSmith cost query
 docs/decision-report.md evidence report (PR5)
 tests/                  local tests; no model or network calls
 ```
@@ -101,6 +101,14 @@ Tracing uses environment variables only. It is on when `LANGSMITH_TRACING=true`.
 
 When tracing is on, each priced call adds its cost to `poc_cost_usd` on that run and on the trace root. The value accumulates; a later call does not replace the earlier total. After the invocation the ledger compares its invocation total with the root run's LangSmith `total_cost`, or with the sum of the child LLM runs when the root has no cost. The result is `attached`, `reconciled`, `mismatch`, or `unavailable`. The local ledger remains the source of truth for the guard. With tracing off the status is `tracing_off` and no client is created.
 
+LangSmith figures in `poc-agent report` are not those reconciliation rows. They come from one read-only query a person runs once:
+
+```bash
+uv run python scripts/langsmith_cost_query.py
+```
+
+The script reads `LANGSMITH_API_KEY` from the environment and writes `data/langsmith_cost.json`. It does not print the key, upload `evals/fixtures/`, or create a dataset. CI does not run it. `poc-agent report` prints `langsmith=not_queried` until that file exists.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and fill in the two API keys. The example file has names and non-secret defaults only. Never commit `.env`.
@@ -144,11 +152,14 @@ cp .env.example .env
 uv run poc-agent smoke
 uv run poc-agent run --thread demo-1
 uv run poc-agent cost
+uv run poc-agent report
 uv run poc-agent run --thread demo-1 --job "what changed since the last summary?"
 uv run poc-agent schedule --once --thread demo-1
 ```
 
 `poc-agent schedule --once` runs a single tick and exits. When the feed hashes match the last snapshot it prints `reused=true` and does not call the model. The daily 08:00 America/Sao_Paulo crontab is an example in `scripts/README.md`. This repository does not install that job and CI does not schedule it.
+
+`poc-agent report` prints the local ledger, the reuse rate, resume evidence, and LangSmith figures when `data/langsmith_cost.json` exists. It does not call a model. The one-time query that writes that file is documented in `scripts/README.md`.
 
 `poc-agent smoke` makes one short live completion (`Reply with the single word ok.`) through the same guard and ledger. It does not fetch feeds or resume a research thread. Use it to confirm the API key before a full run.
 

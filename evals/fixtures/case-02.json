@@ -1,0 +1,16 @@
+{
+  "id": "case-02",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-02/arxiv\n\nFixture note for case-02 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-02/hackernews\n\nFixture note for case-02 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "checkpoint resume"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews.",
+  "prompt_variant": "Prompt-change summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews.",
+  "model_variant": "Model-output summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews."
+}

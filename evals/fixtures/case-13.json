@@ -1,0 +1,16 @@
+{
+  "id": "case-13",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-13/arxiv\n\nFixture note for case-13 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-13/hackernews\n\nFixture note for case-13 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "haiku fixture"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for haiku fixture. haiku fixture Sources: https://example.test/case-13/arxiv https://example.test/case-13/hackernews.",
+  "prompt_variant": "Prompt-change summary for haiku fixture. haiku fixture Sources: https://example.test/case-13/arxiv https://example.test/case-13/hackernews.",
+  "model_variant": "Model-output summary for haiku fixture. haiku fixture Sources: https://example.test/case-13/arxiv https://example.test/case-13/hackernews."
+}

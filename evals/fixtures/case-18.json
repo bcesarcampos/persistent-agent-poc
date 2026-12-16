@@ -1,0 +1,16 @@
+{
+  "id": "case-18",
+  "feeds": {
+    "arxiv": "source_url: https://example.test/case-18/arxiv\n\nFixture note for case-18 arxiv. Not a copied article.",
+    "hackernews": "source_url: https://example.test/case-18/hackernews\n\nFixture note for case-18 hackernews. Not a copied article."
+  },
+  "feed_errors": [],
+  "must_mention": [
+    "stop threshold"
+  ],
+  "baseline_model": "claude-haiku-5-5",
+  "model_variant_model": "fixture-output-change",
+  "baseline": "Baseline summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews.",
+  "prompt_variant": "Prompt-change summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews.",
+  "model_variant": "Model-output summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews."
+}

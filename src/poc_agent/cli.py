@@ -2,8 +2,10 @@
 
 ``poc-agent run --thread <id>`` resumes that checkpoint thread and writes a
 summary under the data directory. ``poc-agent cost`` prints spend versus the
-ceiling and does not call a model. ``poc-agent schedule --once --thread <id>``
-runs one tick and exits. Cron holds the clock; this process does not.
+ceiling and does not call a model. ``poc-agent report`` adds per-invocation
+spend, reuse, resume evidence, and LangSmith figures from a local file. It
+does not call LangSmith. ``poc-agent schedule --once --thread <id>`` runs one
+tick and exits. Cron holds the clock; this process does not.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from poc_agent.config import ConfigError, Settings, load_dotenv
 from poc_agent.guard import CostCeilingError, cost_report
 from poc_agent.ledger import Ledger
 from poc_agent.pricing import ModelNotAllowedError, UnknownModelError
+from poc_agent.report import render
 from poc_agent.schedule import tick
 
 
@@ -35,6 +38,10 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     )
 
     subparsers.add_parser("cost", help="print local spend versus the ceiling")
+    subparsers.add_parser(
+        "report",
+        help="print spend, reuse, resume results, and saved LangSmith figures",
+    )
 
     schedule_parser = subparsers.add_parser(
         "schedule",
@@ -67,6 +74,11 @@ def main(argv: list[str] | None = None, *, load_env: bool = True) -> int:
     if args.command == "cost":
         ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
         sys.stdout.write(cost_report(settings, ledger))
+        return 0
+
+    if args.command == "report":
+        ledger = Ledger(settings.data_dir / "cost_ledger.sqlite")
+        sys.stdout.write(render(settings, ledger, settings.data_dir / "resume_results.json"))
         return 0
 
     try:
