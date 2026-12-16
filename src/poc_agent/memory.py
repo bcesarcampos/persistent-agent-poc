@@ -74,11 +74,21 @@ def model_input(job: str, urls: list[str]) -> str:
 
 
 def strip_reported_urls(text: str, urls: list[str]) -> str:
-    """Remove stored source URLs from a summary. Do not insert a label."""
+    """Remove stored source URLs from a summary. Do not insert a label.
+
+    A markdown link whose target is a stored URL becomes its title as plain
+    text. An empty title is dropped, so the summary does not keep ``[title]()``.
+    """
     cleaned = text
     for url in sorted({url for url in urls if url}, key=len, reverse=True):
+        link = re.compile(r"\[([^\]]*)\]\(\s*" + re.escape(url) + r"\s*\)")
+        cleaned = link.sub(_markdown_title, cleaned)
         cleaned = cleaned.replace(url, "")
-    return cleaned
+    return re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, cleaned)
+
+
+def _markdown_title(match: re.Match[str]) -> str:
+    return match.group(1).strip()
 
 
 def append_report(

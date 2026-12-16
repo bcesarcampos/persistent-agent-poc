@@ -127,6 +127,21 @@ def test_later_thread_omits_stored_source_urls(tmp_path) -> None:
     assert alpha_tools == {"read_public_feed"}
 
 
+def test_strip_reported_url_does_not_leave_an_empty_markdown_link() -> None:
+    from poc_agent.memory import strip_reported_urls
+
+    url = "https://example.test/already-reported"
+    linked = f"See [Persistent agents]({url}) and []({url}) today."
+    cleaned = strip_reported_urls(linked, [url])
+    assert url not in cleaned
+    assert "[Persistent agents]()" not in cleaned
+    assert "[]()" not in cleaned
+    assert "Persistent agents" in cleaned
+    bare = strip_reported_urls(f"See {url} now.", [url])
+    assert url not in bare
+    assert bare.startswith("See ")
+
+
 def test_memory_path_is_under_poc_data_dir_and_gitignored(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("POC_DATA_DIR", str(tmp_path))
     settings = Settings.from_env()
