@@ -171,6 +171,71 @@ def test_strip_reported_url_does_not_leave_an_empty_markdown_link() -> None:
     assert bare.startswith("See ")
 
 
+class _ContentBlock:
+    def __init__(self, block_type: str, text: str | None = None, **extra: object) -> None:
+        self.type = block_type
+        self.text = text
+        for key, value in extra.items():
+            setattr(self, key, value)
+
+
+def test_text_blocks_drop_thinking_and_signatures() -> None:
+    from poc_agent.agent import _final_answer, _message_text
+
+    content = [
+        {"type": "thinking", "thinking": "secret thought", "signature": "sig-value"},
+        {"type": "text", "text": "Persistent agents summary."},
+    ]
+    assert _message_text(content) == "Persistent agents summary."
+    joined = [
+        {"type": "text", "text": "Hello"},
+        {"type": "thinking", "thinking": "secret thought", "signature": "sig-value"},
+        {"type": "text", "text": " world"},
+    ]
+    assert _message_text(joined) == "Hello world"
+    answer = _final_answer({"messages": [AIMessage(content=content)]})
+    assert answer == "Persistent agents summary."
+    assert "sig-value" not in answer
+    assert "secret thought" not in answer
+
+
+def test_string_content_is_unchanged() -> None:
+    from poc_agent.agent import _message_text
+
+    raw = "Persistent agents.\nNext line."
+    assert _message_text(raw) == raw
+
+
+def test_content_block_objects_drop_thinking() -> None:
+    from poc_agent.agent import _message_text
+
+    content = [
+        _ContentBlock("thinking", thinking="", signature="sig-value"),
+        _ContentBlock("text", text="Clean summary."),
+    ]
+    assert _message_text(content) == "Clean summary."
+    assert "sig-value" not in _message_text(content)
+
+
+def test_no_text_block_is_a_missing_summary() -> None:
+    from poc_agent.agent import _final_answer, _message_text
+
+    content = [{"type": "thinking", "thinking": "", "signature": "sig-value"}]
+    assert _message_text(content) == ""
+    assert _final_answer({"messages": [AIMessage(content=content)]}) == ""
+
+
+def test_old_list_repr_summary_is_missing() -> None:
+    from poc_agent.memory import usable_summary
+
+    broken = "[{'type': 'thinking', 'thinking': '', 'signature': 'sig-value'}]"
+    assert usable_summary(broken) is None
+    assert usable_summary("  " + broken) is None
+    assert usable_summary("note 'signature': hidden later") is None
+    assert usable_summary("") is None
+    assert usable_summary("Persistent agents.") == "Persistent agents."
+
+
 def test_memory_path_is_under_poc_data_dir_and_gitignored(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("POC_DATA_DIR", str(tmp_path))
     settings = Settings.from_env()

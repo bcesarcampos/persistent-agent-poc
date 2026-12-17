@@ -18,6 +18,7 @@ from poc_agent.agent import DEFAULT_JOB, run_thread
 from poc_agent.config import Settings, validate_thread_id
 from poc_agent.feeds import PUBLIC_FEEDS, FeedFetchError, Opener, fetch_feed
 from poc_agent.ledger import Ledger, TriggerRow, utc_now
+from poc_agent.memory import memory_summary_blocks_reuse, usable_summary
 
 SCHEDULE_ID = "research-watcher"
 SCHEDULE_TZ = "America/Sao_Paulo"
@@ -90,7 +91,7 @@ def tick(
     snapshot = _latest_snapshot(ledger)
     if snapshot is not None and snapshot[0] == hashes and snapshot[1]:
         output_path = Path(snapshot[1])
-        if output_path.is_file():
+        if _summary_reusable(settings.data_dir, output_path):
             ledger.record_trigger(
                 schedule_id=SCHEDULE_ID,
                 thread_id=thread_id,
@@ -137,6 +138,28 @@ def tick(
         detail=detail,
         feed_failures=result.feed_failures,
     )
+
+
+def _summary_reusable(data_dir: Path, output_path: Path) -> bool:
+    """True when the previous summary file and its memory row can be reused.
+
+    A missing file is not reused. An empty answer, or a stored ``str()`` of a
+    thinking content list, is a missing summary as well.
+    """
+    if not output_path.is_file():
+        return False
+    if usable_summary(_answer_from_summary_file(output_path)) is None:
+        return False
+    return not memory_summary_blocks_reuse(data_dir, output_path)
+
+
+def _answer_from_summary_file(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    marker = "\n## Answer\n"
+    parts = text.split(marker, 1)
+    if len(parts) == 1:
+        return text.strip()
+    return parts[1].strip()
 
 
 def _latest_snapshot(ledger: Ledger) -> tuple[dict[str, str], str] | None:

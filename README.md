@@ -50,7 +50,7 @@ uv run poc-agent schedule --once --thread demo-1
 | Command | What it does |
 | --- | --- |
 | `poc-agent run --thread <id>` | Run or resume one research thread on Anthropic. Optional `--job` replaces the default summary request. |
-| `poc-agent cost` | Print local spend against the ceiling. Does not call a model. |
+| `poc-agent cost` | Print local spend against the ceiling, including `latest_reconciliation`. Does not call a model. |
 | `poc-agent smoke` | One short live completion (`Reply with the single word ok.`) through the same guard and ledger. Does not fetch feeds. |
 | `poc-agent schedule --once --thread <id>` | One tick, then exit. When every feed hash matches the last snapshot, it prints `reused=true` and does not call the model. |
 | `poc-agent report` | Print per-invocation spend, the reuse rate, resume evidence, and LangSmith figures when `data/langsmith_cost.json` exists. Does not call a model or LangSmith. |
@@ -123,13 +123,13 @@ The ledger is `data/cost_ledger.sqlite`. Before each run and before each model c
 
 An alert is printed on stderr and written to `data/alerts/<timestamp>-<level>.json` and `data/alerts/latest.json`. The same row is stored in the ledger. Deep Agents' summarization middleware is disabled so a summary cannot call the model outside the guard.
 
-`poc-agent cost` prints spend, the ceiling, the warn and stop lines, the per-run cap, and the latest alert.
+`poc-agent cost` prints spend, the ceiling, the warn and stop lines, the per-run cap, the latest alert, and `latest_reconciliation`. `poc-agent report` includes that same block. `pending` means LangSmith has not priced the run yet.
 
 ## LangSmith
 
 Tracing uses environment variables only. It is on when `LANGSMITH_TRACING=true`. Any other value, including empty, leaves it off, and the agent still runs. `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT` are read by the LangSmith SDK. This POC does not add another API key.
 
-When tracing is on, each priced call adds its cost to `poc_cost_usd` on that run and on the trace root. The value accumulates; a later call does not replace the earlier total. After the invocation the ledger compares its invocation total with the root run's LangSmith `total_cost`, or with the sum of the child LLM runs when the root has no cost. The result is `attached`, `reconciled`, `mismatch`, or `unavailable`. The local ledger remains the source of truth for the guard. With tracing off the status is `tracing_off` and no client is created.
+When tracing is on, each priced call adds its cost to `poc_cost_usd` on that run and on the trace root. The value accumulates; a later call does not replace the earlier total. After the invocation the ledger compares its invocation total with the root run's LangSmith `total_cost`, read with `Client.runs.retrieve`, or with the sum of the child LLM runs when the root has no cost. LangSmith often still reports that total as 0 for a few seconds. While the local cost is above 0 and the remote cost is 0 or missing, the comparison waits with backoff up to `POC_RECONCILE_MAX_WAIT_SECONDS` (default 30). If the cost is still not ready, the status is `pending`. `mismatch` means LangSmith returned a non-zero total that differs from the ledger by more than 0.000001 USD. Other results are `attached`, `reconciled`, or `unavailable`. The local ledger remains the source of truth for the guard. With tracing off the status is `tracing_off` and no client is created.
 
 Those reconciliation rows are not the LangSmith section of `poc-agent report`. That section reads `data/langsmith_cost.json` from the one-time query above.
 

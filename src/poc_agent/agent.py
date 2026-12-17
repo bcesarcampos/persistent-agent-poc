@@ -380,9 +380,10 @@ def smoke_call(settings: Settings) -> SmokeResult:
         response_model=None,
         usage=usage,
     )
-    text = message.content if isinstance(message, AIMessage) else str(message)
-    if not isinstance(text, str):
-        text = str(text)
+    if isinstance(message, AIMessage):
+        text = _message_text(message.content)
+    else:
+        text = str(message)
     return SmokeResult(
         text=text,
         cost_usd=format_usd(recorded.cost_usd),
@@ -454,14 +455,43 @@ def _source_urls(result: dict[str, Any]) -> list[str]:
     return found
 
 
+def _message_text(content: Any) -> str:
+    """Visible text from model content, without thinking blocks or signatures.
+
+    A string is returned unchanged. A list is the concatenation of its ``text``
+    blocks, whether those blocks are dicts or objects with ``type`` and ``text``.
+    When no text block exists, the result is empty, and the summary is missing.
+    """
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else [content]
+    parts: list[str] = []
+    for block in blocks:
+        text = _text_from_block(block)
+        if text:
+            parts.append(text)
+    return "".join(parts)
+
+
+def _text_from_block(block: Any) -> str | None:
+    if isinstance(block, str):
+        return block
+    if isinstance(block, Mapping):
+        block_type = block.get("type")
+        text = block.get("text")
+    else:
+        block_type = getattr(block, "type", None)
+        text = getattr(block, "text", None)
+    if block_type != "text" or not isinstance(text, str):
+        return None
+    return text
+
+
 def _final_answer(result: dict[str, Any]) -> str:
     messages = result.get("messages") or []
     for message in reversed(messages):
         if isinstance(message, AIMessage) and message.content and not message.tool_calls:
-            content = message.content
-            if isinstance(content, str):
-                return content
-            return str(content)
+            return _message_text(message.content)
     return ""
 
 

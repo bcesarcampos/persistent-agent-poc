@@ -160,3 +160,36 @@ def test_report_command_exits_zero_when_the_ledger_is_at_stop(tmp_path, monkeypa
     assert code == 0
     assert "status=stop" in captured.out
     assert "ceiling_usd=50.00000000" in captured.out
+
+
+def test_cost_and_report_print_pending_reconciliation(tmp_path, monkeypatch, capsys) -> None:
+    from poc_agent.guard import cost_report
+
+    settings = make_settings(tmp_path)
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    ledger.record_reconciliation(
+        thread_id="thread-1",
+        invocation_id="inv-pending",
+        langsmith_run_id="run-1",
+        local_cost_usd=Decimal("0.35"),
+        langsmith_cost_usd=Decimal(0),
+        status="pending",
+        detail="LangSmith total_cost 0.00000000 is not ready; local 0.35000000",
+    )
+    report = cost_report(settings, ledger)
+    assert "latest_reconciliation=pending" in report
+    assert "mismatch" not in report
+    rendered = render(settings, ledger, tmp_path / "missing-resume.json")
+    assert "latest_reconciliation=pending" in rendered
+    assert "mismatch" not in rendered
+
+    monkeypatch.setenv("POC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+    assert main(["cost"], load_env=False) == 0
+    cost_out = capsys.readouterr().out
+    assert "latest_reconciliation=pending" in cost_out
+    assert "mismatch" not in cost_out
+    assert main(["report"], load_env=False) == 0
+    report_out = capsys.readouterr().out
+    assert "latest_reconciliation=pending" in report_out
+    assert "mismatch" not in report_out

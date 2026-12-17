@@ -330,7 +330,11 @@ def _write_alert_file(
 
 
 def cost_report(settings: Settings, ledger: Ledger) -> str:
-    """Text report of spend versus the ceiling, for ``poc-agent cost``."""
+    """Text report of spend versus the ceiling, for ``poc-agent cost``.
+
+    ``latest_reconciliation`` is the ledger status. ``pending`` means LangSmith
+    has not priced the run yet.
+    """
     spent = ledger.total_usd()
     ceiling = settings.cost_ceiling_usd
     stop_at = ceiling * settings.stop_ratio
