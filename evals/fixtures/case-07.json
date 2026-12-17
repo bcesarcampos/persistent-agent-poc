@@ -1,8 +1,9 @@
 {
   "id": "case-07",
+  "query": "What can be summarized when arXiv fails?",
   "feeds": {
     "arxiv": "Error: GET failed for feed arxiv",
-    "hackernews": "source_url: https://example.test/case-07/hackernews\n\nFixture note for case-07 hackernews. Not a copied article."
+    "hackernews": "source_url: https://example.test/case-07/feed-hn\n\n{\"hits\": [{\"title\": \"A story that did load\", \"objectID\": \"case-07\"}], \"nbHits\": 1}"
   },
   "feed_errors": [
     {
@@ -17,7 +18,7 @@
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for source URLs. source URLs Error: arxiv failed and its body is not a source. Sources: https://example.test/case-07/hackernews.",
-  "prompt_variant": "Prompt-change summary for source URLs. source URLs Error: arxiv failed and its body is not a source. Sources: https://example.test/case-07/hackernews.",
-  "model_variant": "Model-output summary for source URLs. source URLs Error: arxiv failed and its body is not a source. Sources: https://example.test/case-07/hackernews."
+  "baseline": "The arXiv tool result is a failure, not an article. Error: arxiv failed, so source URLs come from Hacker News. Sources: https://example.test/case-07/feed-hn.",
+  "prompt_variant": "Error: arxiv failed, so source URLs come from Hacker News. Sources: https://example.test/case-07/feed-hn.",
+  "model_variant": "Sources: https://example.test/case-07/feed-hn. Rewritten: Error: arxiv failed, so source URLs come from Hacker News."
 }

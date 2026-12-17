@@ -1,8 +1,8 @@
 {
   "id": "case-03",
+  "query": "What did Hacker News say about file memory?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-03/arxiv\n\nFixture note for case-03 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-03/hackernews\n\nFixture note for case-03 hackernews. Not a copied article."
+    "hackernews": "source_url: https://example.test/case-03/feed-hn\n\n{\"hits\": [{\"title\": \"File memory of reported sources\", \"objectID\": \"case-03\"}], \"nbHits\": 1}"
   },
   "feed_errors": [],
   "must_mention": [
@@ -11,7 +11,7 @@
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews.",
-  "prompt_variant": "Prompt-change summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews.",
-  "model_variant": "Model-output summary for file memory. file memory reported sources Sources: https://example.test/case-03/arxiv https://example.test/case-03/hackernews."
+  "baseline": "No arXiv item was fetched for this question. The only feed is Hacker News and it covers file memory and reported sources. Sources: https://example.test/case-03/feed-hn.",
+  "prompt_variant": "The only feed is Hacker News and it covers file memory and reported sources. Sources: https://example.test/case-03/feed-hn.",
+  "model_variant": "Sources: https://example.test/case-03/feed-hn. Rewritten: The only feed is Hacker News and it covers file memory and reported sources."
 }

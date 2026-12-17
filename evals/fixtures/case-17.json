@@ -1,16 +1,17 @@
 {
   "id": "case-17",
+  "query": "Which sources mention offline graders?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-17/arxiv\n\nFixture note for case-17 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-17/hackernews\n\nFixture note for case-17 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-17/feed-arxiv\nsource_url: https://example.test/case-17/paper-a\nsource_url: https://example.test/case-17/paper-b\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-17 arXiv</title>\n<opensearch:totalResults>2</opensearch:totalResults>\n<entry>\n<title>First note on offline graders</title>\n<id>https://example.test/case-17/paper-a</id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n<entry>\n<title>Second note on offline graders</title>\n<id>https://example.test/case-17/paper-b</id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n</feed>\n",
+    "hackernews": "source_url: https://example.test/case-17/feed-hn\nsource_url: https://example.test/case-17/story-c\n\n{\"hits\": [{\"title\": \"A thread on offline graders\", \"url\": \"https://example.test/case-17/story-c\", \"objectID\": \"case-17\"}], \"nbHits\": 1}"
   },
   "feed_errors": [],
   "must_mention": [
-    "warn threshold"
+    "offline graders"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for warn threshold. warn threshold Sources: https://example.test/case-17/arxiv https://example.test/case-17/hackernews.",
-  "prompt_variant": "Prompt-change summary for warn threshold. warn threshold Sources: https://example.test/case-17/arxiv https://example.test/case-17/hackernews.",
-  "model_variant": "Model-output summary for warn threshold. warn threshold Sources: https://example.test/case-17/arxiv https://example.test/case-17/hackernews."
+  "baseline": "Five source URLs have to show up together. offline graders apply to every cited source. Sources: https://example.test/case-17/feed-arxiv https://example.test/case-17/paper-a https://example.test/case-17/paper-b https://example.test/case-17/feed-hn https://example.test/case-17/story-c.",
+  "prompt_variant": "offline graders apply to every cited source. Sources: https://example.test/case-17/feed-arxiv https://example.test/case-17/paper-a https://example.test/case-17/paper-b https://example.test/case-17/feed-hn https://example.test/case-17/story-c.",
+  "model_variant": "Sources: https://example.test/case-17/feed-arxiv https://example.test/case-17/paper-a https://example.test/case-17/paper-b https://example.test/case-17/feed-hn https://example.test/case-17/story-c. Rewritten: offline graders apply to every cited source."
 }

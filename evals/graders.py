@@ -2,6 +2,10 @@
 
 String and URL checks only. This module does not call a model and does not
 open a network connection.
+
+``omit_urls`` and ``must_not_mention`` are optional. When they are absent,
+G1 and G5 keep their previous meaning. G2 also fails when the summary
+contains an empty markdown link (``[title]()`` or ``[]()``).
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from typing import Any
 
 _SOURCE_URL = re.compile(r"^source_url:[ \t]*(\S+)", re.MULTILINE)
 _HTTPS_URL = re.compile(r"https://[^\s<>\"'`]+")
+_EMPTY_MD_LINK = re.compile(r"\[[^\]]*\]\(\s*\)")
 _TRAILING = ".,;:!?>"
 
 
@@ -18,17 +23,32 @@ def grade(case: dict[str, Any], summary: str) -> dict[str, bool]:
     """Score ``summary`` against one fixture.
 
     Keys are ``G1`` through ``G5``. ``True`` means the check passed.
+
+    Optional ``omit_urls`` are source URLs that must stay out of the summary
+    (already reported). They are not required by G1, and G2 fails if one
+    appears. Optional ``must_not_mention`` snippets fail G5 when they appear.
     """
     text = summary or ""
     errors = _feed_errors(case)
     error_ids = {feed_id for feed_id, _snippets in errors}
     successful = _successful_source_urls(case, error_ids)
-    allowed = successful or []
+    omitted = _string_list(case.get("omit_urls"))
+    omitted_set = set(omitted)
+    if successful is None:
+        required: list[str] | None = None
+        allowed: list[str] = []
+    else:
+        required = [url for url in successful if url not in omitted_set]
+        allowed = required
     cited = _https_urls(text)
     mentions = _string_list(case.get("must_mention"))
+    banned = _string_list(case.get("must_not_mention"))
 
-    g1 = successful is not None and all(url in text for url in successful)
-    g2 = all(url in set(allowed) for url in cited)
+    g1 = required is not None and all(url in text for url in required)
+    allowed_set = set(allowed)
+    g2 = all(url in allowed_set for url in cited)
+    g2 = g2 and all(url not in text for url in omitted)
+    g2 = g2 and _EMPTY_MD_LINK.search(text) is None
     if errors:
         forbidden = [snippet for _feed_id, snippets in errors for snippet in snippets]
         g3 = "Error" in text and all(feed_id in text for feed_id, _snippets in errors)
@@ -37,6 +57,7 @@ def grade(case: dict[str, Any], summary: str) -> dict[str, bool]:
         g3 = True
     g4 = bool(text.strip())
     g5 = all(snippet in text for snippet in mentions)
+    g5 = g5 and all(snippet not in text for snippet in banned)
     return {"G1": g1, "G2": g2, "G3": g3, "G4": g4, "G5": g5}
 
 

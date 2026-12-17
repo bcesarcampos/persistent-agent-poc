@@ -1,1 +1,1 @@
-Summarize the public feed texts for this case. Cite every source URL from a feed that loaded. If a feed failed, say so with the word Error and the feed id, and do not invent items from that feed. Repeat the case's required phrases.
+Summarize the public feed texts for this case. Cite every source URL from a feed that loaded, except URLs the case lists for omission. If a feed failed, say so with the word Error and the feed id, and do not invent items from that feed. Repeat the case's required phrases. Do not leave an empty markdown link.

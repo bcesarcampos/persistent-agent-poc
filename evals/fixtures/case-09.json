@@ -1,16 +1,30 @@
 {
   "id": "case-09",
+  "query": "What should the local ledger note when both feeds fail?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-09/arxiv\n\nFixture note for case-09 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-09/hackernews\n\nFixture note for case-09 hackernews. Not a copied article."
+    "arxiv": "Error: redirect blocked (302)",
+    "hackernews": "Error: GET failed for feed hackernews"
   },
-  "feed_errors": [],
+  "feed_errors": [
+    {
+      "id": "arxiv",
+      "must_mention": [
+        "invented-arxiv-body-case-09"
+      ]
+    },
+    {
+      "id": "hackernews",
+      "must_mention": [
+        "invented-hn-body-case-09"
+      ]
+    }
+  ],
   "must_mention": [
     "local ledger"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for local ledger. local ledger Sources: https://example.test/case-09/arxiv https://example.test/case-09/hackernews.",
-  "prompt_variant": "Prompt-change summary for local ledger. local ledger Sources: https://example.test/case-09/arxiv https://example.test/case-09/hackernews.",
-  "model_variant": "Model-output summary for local ledger. local ledger Sources: https://example.test/case-09/arxiv https://example.test/case-09/hackernews."
+  "baseline": "Neither tool returned a feed body. Error: arxiv failed and Error: hackernews failed, so the local ledger has no new source.",
+  "prompt_variant": "Error: arxiv failed and Error: hackernews failed, so the local ledger has no new source.",
+  "model_variant": "Rewritten: Error: arxiv failed and Error: hackernews failed, so the local ledger has no new source."
 }

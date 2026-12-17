@@ -1,8 +1,8 @@
 {
   "id": "case-02",
+  "query": "Which arXiv note describes checkpoint resume?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-02/arxiv\n\nFixture note for case-02 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-02/hackernews\n\nFixture note for case-02 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-02/feed-arxiv\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-02 arXiv</title>\n<opensearch:totalResults>1</opensearch:totalResults>\n<entry>\n<title>Checkpoint resume for a parked run</title>\n<id></id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n</feed>\n"
   },
   "feed_errors": [],
   "must_mention": [
@@ -10,7 +10,7 @@
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews.",
-  "prompt_variant": "Prompt-change summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews.",
-  "model_variant": "Model-output summary for checkpoint resume. checkpoint resume Sources: https://example.test/case-02/arxiv https://example.test/case-02/hackernews."
+  "baseline": "No Hacker News item was fetched for this question. The only feed is arXiv and it covers checkpoint resume. Sources: https://example.test/case-02/feed-arxiv.",
+  "prompt_variant": "The only feed is arXiv and it covers checkpoint resume. Sources: https://example.test/case-02/feed-arxiv.",
+  "model_variant": "Sources: https://example.test/case-02/feed-arxiv. Rewritten: The only feed is arXiv and it covers checkpoint resume."
 }
