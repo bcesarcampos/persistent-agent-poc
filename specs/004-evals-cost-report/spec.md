@@ -47,9 +47,9 @@ The owner runs one command and reads: spend for each invocation, the total again
 3. **Given** a resume evidence file with 5 passing points, **When** the report runs, **Then** the report lists 5/5 and does not claim a repeated paid step.
 4. **Given** an empty ledger, **When** the report runs, **Then** it prints zero spend and does not call a model.
 
-### User Story 3 - Bob runs one read-only LangSmith query; CI does not (Priority: P2)
+### User Story 3 - The operator runs one read-only LangSmith query; CI does not (Priority: P2)
 
-LangSmith numbers in the cost report come from one live read-only query. Bob, the operator, runs that query once with Bruno's `LANGSMITH_API_KEY` taken from the environment. The script reads the key from the environment only, never logs or prints it, and writes the result into the cost report. CI and pytest mock or skip that call. They do not contact LangSmith. The eval dataset is not uploaded.
+LangSmith numbers in the cost report come from one live read-only query. The operator runs that query once with Bruno's `LANGSMITH_API_KEY` taken from the environment. The script reads the key from the environment only, never logs or prints it, and writes the result into the cost report. CI and pytest mock or skip that call. They do not contact LangSmith. The eval dataset is not uploaded.
 
 **Why this priority**: The report needs LangSmith's own figures, and CI must not receive the key or call the API.
 
@@ -58,7 +58,7 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 **Acceptance Scenarios**:
 
 1. **Given** CI, **When** pytest runs, **Then** it does not call Anthropic or LangSmith. The query script is exercised with a fake client only.
-2. **Given** Bob runs the query script once with `LANGSMITH_API_KEY` set in the environment, **When** it finishes, **Then** the cost report contains the LangSmith figures and the key appears in neither the output nor the logs.
+2. **Given** the operator runs the query script once with `LANGSMITH_API_KEY` set in the environment, **When** it finishes, **Then** the cost report contains the LangSmith figures and the key appears in neither the output nor the logs.
 3. **Given** the fixture directory, **When** the milestone is reviewed, **Then** the dataset is only `evals/fixtures/` and nothing uploads those files to LangSmith.
 
 ### Edge Cases
@@ -67,7 +67,7 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 - A summary that cites a URL that was not in the fixture fails the citation grader.
 - Reuse rate with zero triggers prints `reuse_rate=unavailable` rather than dividing by zero.
 - Missing resume evidence prints `resume_results=unavailable` rather than inventing 5/5.
-- Until Bob has run the query once, the report's LangSmith section says the query has not been run. It does not substitute ledger reconciliation rows for that live result.
+- Until the operator has run the query once, the report's LangSmith section says the query has not been run. It does not substitute ledger reconciliation rows for that live result.
 - The query script refuses to start when `LANGSMITH_API_KEY` is unset. It does not read the key from argv or from a committed file.
 - The ceiling printed is the configured ceiling, and configuration still rejects a ceiling above 50.
 
@@ -84,7 +84,7 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 - **FR-007**: The model-output variant is a committed fixture. It is not a live call to a non-allowlisted model. A live model swap still requires an owner-approved allowlist change (constitution: Haiku 5.5 only).
 - **FR-008**: `poc-agent report` prints per-invocation spend, total spend, ceiling, remaining, warn and stop lines, reuse rate from `schedule_triggers`, resume results, and the LangSmith figures written by the query script. The report command itself does not call a model and does not call LangSmith.
 - **FR-009**: Resume results come from `data/resume_results.json` written by `tests/test_resume.py` (gitignored, under `POC_DATA_DIR`). When the file is absent the report says unavailable. The committed proof remains the pytest file and, in PR5, the quoted CI result.
-- **FR-010**: LangSmith numbers in the cost report come from one live read-only LangSmith query. Bob, the operator, runs it once. The script reads Bruno's `LANGSMITH_API_KEY` from the environment only, never logs or prints the key, and writes the result into the report. CI must not call LangSmith. Tests mock the client or skip the live call.
+- **FR-010**: LangSmith numbers in the cost report come from one live read-only LangSmith query. The operator runs it once. The script reads Bruno's `LANGSMITH_API_KEY` from the environment only, never logs or prints the key, and writes the result into the report. CI must not call LangSmith. Tests mock the client or skip the live call.
 - **FR-011**: The eval dataset lives in the repo under `evals/fixtures/` only. This milestone does not upload it to LangSmith.
 - **FR-012**: A live eval run is a separate, owner-approved invocation. It uses the cost guard and Haiku 5.5. It is not a pytest test and not a CI job.
 - **FR-013**: `poc-agent cost` keeps its current fields so PR2 tests stay valid. `poc-agent report` is the new command and includes those facts plus reuse and resume.
@@ -93,7 +93,7 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 
 - **Eval case**: id, feed texts, feed errors, `must_mention` snippets, baseline summary, prompt-variant summary, model-variant summary.
 - **Grade**: pass or fail per grader per summary.
-- **Cost report**: text on stdout from the ledger, local evidence files, and the LangSmith result Bob's one query wrote.
+- **Cost report**: text on stdout from the ledger, local evidence files, and the LangSmith result the operator's one query wrote.
 - **LangSmith query result**: the read-only figures written once by `scripts/langsmith_cost_query.py`. The API key is not part of the result.
 - **Reuse rate**: reused triggers divided by trigger rows from `schedule_triggers`.
 - **Resume evidence**: five named points with pass/fail, written by the resume tests into `data/resume_results.json`.
@@ -110,9 +110,9 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 ## Out of Scope
 
 - Filling the decision report (`specs/005-decision-report`), other than producing the artifacts it will quote.
-- Any change to cto-os.
+- Any change to the owner's other systems.
 - Calling Sonnet, Opus, Fable, or any id outside the Haiku 5.5 allowlist.
-- A live eval or a LangSmith upload, in CI or as a dataset sync. The only LangSmith call in this milestone is Bob's one read-only query, and CI does not make it.
+- A live eval or a LangSmith upload, in CI or as a dataset sync. The only LangSmith call in this milestone is the operator's one read-only query, and CI does not make it.
 - Rewriting the scheduler or the checkpointer.
 - Raising the ceiling or weakening the guard.
 - A hosted eval service.
@@ -122,5 +122,5 @@ LangSmith numbers in the cost report come from one live read-only query. Bob, th
 - 20 cases is inside the README's 15–30 range. FR-002 states that count so implementation does not pick another number inside the range.
 - "Model change" in the offline suite is a second summary fixture labeled with a model id. It does not call that model.
 - The prompt change is a second instructions text stored on the case, not an edit to `instructions.md` required for the grader (the implementation may also show the two texts in `evals/prompts/`). The grader scores summaries, not the prompt file itself.
-- Ledger reconciliation rows stay in the ledger for the guard. They are not the LangSmith numbers in this report. Those numbers are the one query Bob runs.
+- Ledger reconciliation rows stay in the ledger for the guard. They are not the LangSmith numbers in this report. Those numbers are the one query the operator runs.
 - The local ledger remains the source of truth for the cost guard. The query does not move the guard.
