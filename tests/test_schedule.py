@@ -125,6 +125,62 @@ def test_content_hash_is_stable_sha256() -> None:
     assert len(first) == 64
 
 
+def test_arxiv_feed_level_updated_does_not_change_the_hash() -> None:
+    from poc_agent.schedule import canonical_feed_text
+
+    def atom(*, feed_updated: str, entry_updated: str, title: str) -> bytes:
+        xml = (
+            "<?xml version='1.0' encoding='UTF-8'?>\n"
+            "<feed xmlns='http://www.w3.org/2005/Atom'>\n"
+            f"  <updated>{feed_updated}</updated>\n"
+            "  <entry>\n"
+            f"    <title>{title}</title>\n"
+            f"    <updated>{entry_updated}</updated>\n"
+            '    <link href="https://arxiv.org/abs/2612.12330v1" rel="alternate" type="text/html"/>\n'
+            "  </entry>\n"
+            "</feed>\n"
+        )
+        return xml.encode()
+
+    first = atom(
+        feed_updated="2026-12-16T00:00:00Z",
+        entry_updated="2026-12-08T02:14:45Z",
+        title="Persistent agents",
+    )
+    later_fetch = atom(
+        feed_updated="2026-12-17T18:58:38Z",
+        entry_updated="2026-12-08T02:14:45Z",
+        title="Persistent agents",
+    )
+    changed_entry = atom(
+        feed_updated="2026-12-17T18:58:38Z",
+        entry_updated="2026-12-09T02:14:45Z",
+        title="Persistent agents",
+    )
+    changed_title = atom(
+        feed_updated="2026-12-17T18:58:38Z",
+        entry_updated="2026-12-08T02:14:45Z",
+        title="Persistent agents!",
+    )
+    assert content_hash("arxiv", opener=_Opener(arxiv=first)) == content_hash(
+        "arxiv", opener=_Opener(arxiv=later_fetch)
+    )
+    fetched = fetch_feed("arxiv", opener=_Opener(arxiv=first))
+    canonical = canonical_feed_text("arxiv", fetched)
+    assert "2026-12-16T00:00:00Z" not in canonical
+    assert "2026-12-08T02:14:45Z" in canonical
+    assert content_hash("arxiv", opener=_Opener(arxiv=first)) != content_hash(
+        "arxiv", opener=_Opener(arxiv=changed_entry)
+    )
+    assert content_hash("arxiv", opener=_Opener(arxiv=first)) != content_hash(
+        "arxiv", opener=_Opener(arxiv=changed_title)
+    )
+    # The same timestamp text on a non-arXiv feed is still part of the hash.
+    assert content_hash("hackernews", opener=_Opener(hackernews=first)) != content_hash(
+        "hackernews", opener=_Opener(hackernews=later_fetch)
+    )
+
+
 def test_one_byte_difference_changes_the_hash() -> None:
     same = content_hash("arxiv", opener=_Opener(arxiv=b"abcdef"))
     changed = content_hash("arxiv", opener=_Opener(arxiv=b"abcdeg"))

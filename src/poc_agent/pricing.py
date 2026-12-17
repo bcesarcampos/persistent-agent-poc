@@ -34,8 +34,13 @@ from decimal import Decimal
 PRICE_QUANTUM = Decimal("0.00000001")
 """Recorded costs are rounded to this increment (one hundred-millionth of a dollar)."""
 
-# Live calls set ChatAnthropic max_tokens to this, so output cannot bill more.
-MAX_OUTPUT_TOKENS = 2_048
+# Default ChatAnthropic max_tokens. POC_MAX_OUTPUT_TOKENS overrides it.
+# Haiku 5.5 bills adaptive thinking against this same limit, so 2,048 cut a
+# normal summary off mid-sentence. 8,192 leaves room for that thinking and a
+# finished summary. The guard prices whatever value is configured, and the
+# model itself rejects a max_tokens above MAX_OUTPUT_TOKEN_LIMIT.
+MAX_OUTPUT_TOKENS = 8_192
+MAX_OUTPUT_TOKEN_LIMIT = 128_000
 # The only model this POC will call. Other priced ids need owner approval.
 ALLOWED_MODEL_ID = "claude-haiku-5-5"
 

@@ -52,7 +52,7 @@ uv run poc-agent schedule --once --thread demo-1
 | `poc-agent run --thread <id>` | Run or resume one research thread on Anthropic. Optional `--job` replaces the default summary request. |
 | `poc-agent cost` | Print local spend against the ceiling, including `latest_reconciliation`. Does not call a model. |
 | `poc-agent smoke` | One short live completion (`Reply with the single word ok.`) through the same guard and ledger. Does not fetch feeds. |
-| `poc-agent schedule --once --thread <id>` | One tick, then exit. When every feed hash matches the last snapshot, it prints `reused=true` and does not call the model. |
+| `poc-agent schedule --once --thread <id>` | One tick, then exit. When every feed hash matches the last snapshot, it prints `reused=true` and does not call the model. The arXiv hash ignores the feed-level Atom `<updated>` timestamp, which changes on every fetch. An `<updated>` inside an `<entry>` still counts. |
 | `poc-agent report` | Print per-invocation spend, the reuse rate, resume evidence, and LangSmith figures when `data/langsmith_cost.json` exists. Does not call a model or LangSmith. |
 
 `poc-agent schedule` requires `--once`. The example daily crontab (08:00 America/Sao_Paulo) is in `scripts/README.md`. This repository does not install that job, and CI does not schedule it.
@@ -71,7 +71,7 @@ Exit codes:
 | --- | --- |
 | 0 | The command finished. `poc-agent cost` and `poc-agent report` always use 0 and print `status=ok`, `warn`, or `stop`. |
 | 1 | Configuration or startup error: missing API key, unknown or non-allowlisted model, bad thread id, or a ceiling or ratio above the hard limit. |
-| 2 | The cost guard stopped the run. A `COST ALERT` is on stderr and under `data/alerts/`. |
+| 2 | The guard stopped the run. A dollar-spend stop prints `COST ALERT`. An input-size cap stop prints `INPUT CAP ALERT`. Both are on stderr and under `data/alerts/`. |
 | 3 | A feed failed. `poc-agent schedule --once` logs `data/schedule.log`, skips the model, and prints the failure on stderr. `poc-agent run` prints each `Error:` tool result on stderr. |
 
 ## Configuration
@@ -90,6 +90,7 @@ Exit codes:
 | `POC_COST_WARN_RATIO` | Warn at this fraction of the ceiling. Default `0.75`. Must be below the stop ratio |
 | `POC_COST_STOP_RATIO` | Stop at this fraction of the ceiling. Default `0.90`. Values above 0.90 are rejected |
 | `POC_MAX_INPUT_TOKENS` | Per-call input cap. Default `100000`. The worst-case price uses this cap |
+| `POC_MAX_OUTPUT_TOKENS` | Per-call output cap (`max_tokens`). Default `8192`. Values above 128000 are rejected. Thinking tokens count toward it. The worst-case price uses this cap |
 | `POC_DATA_DIR` | Local output, ledger, alerts, and checkpoints. Default `data` |
 
 CI does not receive these values.
@@ -105,13 +106,15 @@ The default job is `summarize recent news on persistent AI agents with sources`.
 
 The tool sends `GET` only and refuses redirects. Deep Agents' write, delete, and shell tools are not registered. The summary is written under `data/runs/<thread-id>/`. File memory of sources already reported lives in `data/memory/reported.json`, which is shared across threads. Checkpoint databases and the `data/` directory are gitignored.
 
+A shared thread keeps its checkpoint, so a later tick can resume. Before each model call, turns older than the latest user message are compacted to that user text and the visible summary. Raw feed bodies and thinking blocks from those earlier turns are not sent again. The prepared request stays at or below three fifths of `POC_MAX_INPUT_TOKENS` when the current turn fits, so a long run on one thread stays under the input cap. Reported sources stay in the memory file.
+
 The only model id that can run is `claude-haiku-5-5`. A dated snapshot (`claude-haiku-5-5-YYYYMMDD`) is the same model. The price table also documents `claude-sonnet-5-5`, `claude-opus-5-5`, and `claude-fable-5-2`. Those ids are refused at startup until the allowlist in code is changed. Haiku is also refused when one worst-case call, at the input cap and `max_tokens`, is larger than the gap between the stop line and the ceiling.
 
 ## Cost guard
 
 Spend is token usage times the table in `src/poc_agent/pricing.py`. That table is the Claude API list price in USD per million tokens, copied from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-12-14, for global routing at standard speed (no batch discount, fast mode, or US-only multiplier). A model missing from the dict fails closed.
 
-Haiku 5.5 is US$0.10 / US$0.50 per million input/output tokens up to 100,000 prompt tokens, and US$0.50 / US$2.50 above that. Its 1-hour cache write is US$0.20 per million tokens on the lower tier and US$1 above 100,000. Before each call the guard prices a worst case of `POC_MAX_INPUT_TOKENS` input tokens (default 100,000) at that 1-hour cache-write rate, plus 2,048 output tokens (`max_tokens`) at the output rate. At the default cap that is about US$0.021. The higher tier is used only when the cap is over 100,000. The input count is one token per character and includes the system prompt and each tool's full JSON schema. A request over the cap is refused before the call. Live calls set `max_retries` to 0. Sampling parameters (`temperature`, `top_p`, `top_k`) are not sent. If a response has no usage metadata, the ledger records the worst case instead of zero. After a call is recorded, spend at or over the stop line aborts the run.
+Haiku 5.5 is US$0.10 / US$0.50 per million input/output tokens up to 100,000 prompt tokens, and US$0.50 / US$2.50 above that. Its 1-hour cache write is US$0.20 per million tokens on the lower tier and US$1 above 100,000. Before each call the guard prices a worst case of `POC_MAX_INPUT_TOKENS` input tokens (default 100,000) at that 1-hour cache-write rate, plus `POC_MAX_OUTPUT_TOKENS` output tokens (default 8,192, the live `max_tokens`) at the output rate. At the default caps that is about US$0.024. The higher tier is used only when the input cap is over 100,000. The input count is one token per character and includes the system prompt and each tool's full JSON schema. Thinking-block signatures are not part of that count: they are authenticators, and counting them as one token per character stopped a cheap multi-tick run. Thinking text is still counted. A request over the cap is refused before the call and labeled `INPUT CAP ALERT`, which is separate from a `COST ALERT` dollar-spend stop. Live calls set `max_retries` to 0. Sampling parameters (`temperature`, `top_p`, `top_k`) are not sent. If a response has no usage metadata, the ledger records the worst case instead of zero. After a call is recorded, spend at or over the stop line aborts the run. Adaptive thinking on Haiku 5.5 counts toward `max_tokens`, which is why the output cap is 8,192 rather than 2,048.
 
 The ledger is `data/cost_ledger.sqlite`. Before each run and before each model call the guard reads it:
 

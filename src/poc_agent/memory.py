@@ -4,7 +4,9 @@ The harness writes ``data/memory/reported.json`` by renaming a temporary file
 in the same directory. The model is not given a tool that writes this file. A later paid run is told, in the user message
 only, to leave stored source URLs out of the new summary and not to label
 them as previously reported. The harness then deletes those URLs from the
-summary it stores. The memory file keeps them.
+summary it stores, and drops a line that was only a label for a removed URL
+(so a removed feed endpoint cannot leave a dangling ``feed:`` line). The
+memory file keeps the URLs. Item links that are not already stored are kept.
 """
 
 from __future__ import annotations
@@ -17,6 +19,25 @@ from pathlib import Path
 from typing import Any
 
 _SOURCE_URL = re.compile(r"^source_url:[ \t]*(\S+)", re.MULTILINE)
+# A line whose only job was to introduce a URL that has now been removed.
+# "arXiv feed:" and "- **feed:**" match. A sentence that merely contains
+# the word "feed" does not, and neither does "feedback:".
+_DANGLING_FEED_LINE = re.compile(
+    r"[ \t]*"
+    r"(?:[-*+][ \t]*)?"
+    r"(?:[*_]{1,2})?"
+    r"(?:[A-Za-z][A-Za-z0-9 ._/&'’-]{0,60}[ \t]+)?"
+    r"feed"
+    r"[ \t]*"
+    r"(?:[*_]{1,2})?"
+    r":"
+    r"[ \t]*"
+    r"(?:[*_]{1,2})?"
+    r"[ \t]*",
+    re.IGNORECASE,
+)
+# A bullet whose URL was the whole item, left behind as "- " or "*".
+_DANGLING_BULLET_LINE = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]*")
 
 
 def memory_path(data_dir: Path) -> Path:
@@ -118,13 +139,49 @@ def strip_reported_urls(text: str, urls: list[str]) -> str:
 
     A markdown link whose target is a stored URL becomes its title as plain
     text. An empty title is dropped, so the summary does not keep ``[title]()``.
+    A line that only labeled a removed URL, including one that ends in
+    ``feed:``, is dropped. So is a bullet left with nothing after the marker.
+    Other lines, including item URLs that were not stored, stay.
     """
     cleaned = text
     for url in sorted({url for url in urls if url}, key=len, reverse=True):
         link = re.compile(r"\[([^\]]*)\]\(\s*" + re.escape(url) + r"\s*\)")
         cleaned = link.sub(_markdown_title, cleaned)
         cleaned = cleaned.replace(url, "")
-    return re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, cleaned)
+    cleaned = re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, cleaned)
+    return _drop_dangling_lines(cleaned)
+
+
+def _is_dangling_line(line: str) -> bool:
+    return _DANGLING_FEED_LINE.fullmatch(line) is not None or _DANGLING_BULLET_LINE.fullmatch(line) is not None
+
+
+def _drop_dangling_lines(text: str) -> str:
+    lines = text.splitlines()
+    kept = [line for line in lines if not _is_dangling_line(line)]
+    if len(kept) == len(lines):
+        return text
+    return "\n".join(kept).strip()
+
+
+def append_missing_item_urls(summary: str, item_urls: list[str], omitted: list[str]) -> str:
+    """Append item links the summary does not already show and that are not stored.
+
+    Feed endpoints are not item links. A link that is already in the summary
+    is not repeated. A link in ``omitted`` was reported before and stays out.
+    """
+    skipped = {url for url in omitted if url}
+    missing: list[str] = []
+    for url in item_urls:
+        if not url or url in skipped or url in summary or url in missing:
+            continue
+        missing.append(url)
+    if not missing:
+        return summary
+    lines = "\n".join(f"- {url}" for url in missing)
+    if not summary.strip():
+        return lines
+    return f"{summary.rstrip()}\n\n{lines}"
 
 
 def _markdown_title(match: re.Match[str]) -> str:

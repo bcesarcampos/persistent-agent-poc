@@ -3,12 +3,15 @@
 The ceiling is ``POC_COST_CEILING_USD`` (default 50, and it cannot be set
 above 50). Before every model call the guard prices a worst case of
 ``POC_MAX_INPUT_TOKENS`` input tokens at the 1-hour cache-write rate, plus
-the output ``max_tokens`` cap. The input count is one token per character
-and includes the system prompt and each tool's JSON schema.
-It refuses the call when current spend, or current spend plus that worst
-case, is at or above 90 percent of the ceiling. At or above 75 percent it
-warns and still allows the call, unless the worst case would cross the stop
-line. After a call is recorded, spend at or over the stop line aborts the run.
+the configured output ``max_tokens`` cap (``POC_MAX_OUTPUT_TOKENS``). The
+input count is one token per character and includes the system prompt and
+each tool's JSON schema. Thinking-block signatures are left out of that
+count. It refuses the call when current spend, or current spend plus that
+worst case, is at or above 90 percent of the ceiling. At or above 75 percent
+it warns and still allows the call, unless the worst case would cross the
+stop line. After a call is recorded, spend at or over the stop line aborts
+the run. A dollar-spend stop is a ``COST ALERT``. An input-size stop is an
+``INPUT CAP ALERT``.
 
 A per-run cap (``POC_RUN_COST_CAP_USD``, default 2) applies the same
 estimate check to spend recorded during the current invocation only.
@@ -26,12 +29,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from poc_agent.config import Settings
 from poc_agent.ledger import Ledger
 from poc_agent.pricing import (
-    MAX_OUTPUT_TOKENS,
     TokenUsage,
     UnknownModelError,
     cost_usd,
@@ -59,7 +62,40 @@ def _message_text(message: Any) -> str:
     content = getattr(message, "content", message)
     if isinstance(content, str):
         return content
-    return _json_text(content)
+    return _json_text(_without_thinking_signatures(content))
+
+
+def _without_thinking_signatures(content: Any) -> Any:
+    """Drop thinking-block signatures before the character cap is applied.
+
+    Haiku 5.5 returns an opaque ``signature`` on each thinking block and
+    requires that block, unmodified, on the next tool result. The signature
+    is an authenticator, not summary text. Counting it as one token per
+    character tripped the input cap on a multi-tick run whose real spend was
+    a few cents. Thinking text is still counted. The current turn still sends
+    the signature; this only changes the estimate.
+    """
+    if isinstance(content, list):
+        return [_without_thinking_signatures(item) for item in content]
+    mapping = _block_mapping(content)
+    if mapping is None:
+        return content
+    if mapping.get("type") not in {"thinking", "redacted_thinking"}:
+        return content
+    return {key: value for key, value in mapping.items() if key != "signature"}
+
+
+def _block_mapping(content: Any) -> dict[str, Any] | None:
+    if isinstance(content, dict):
+        return content
+    block_type = getattr(content, "type", None)
+    if not isinstance(block_type, str):
+        return None
+    mapped: dict[str, Any] = {"type": block_type}
+    for key in ("thinking", "text", "signature", "data"):
+        if hasattr(content, key):
+            mapped[key] = getattr(content, key)
+    return mapped
 
 
 def tool_schema_text(tool: Any) -> str:
@@ -84,7 +120,10 @@ def tool_schema_text(tool: Any) -> str:
 
 
 def approximate_request_tokens(request: Any) -> int:
-    """Count input characters, including the system prompt and each tool's JSON schema."""
+    """Count input characters, including the system prompt and each tool's JSON schema.
+
+    Thinking-block signatures are omitted. See ``_without_thinking_signatures``.
+    """
     parts: list[str] = []
     system = getattr(request, "system_message", None)
     if system is not None:
@@ -94,6 +133,16 @@ def approximate_request_tokens(request: Any) -> int:
     for tool in getattr(request, "tools", None) or []:
         parts.append(tool_schema_text(tool))
     return approximate_text_tokens("\n".join(parts))
+
+
+def prepared_request_tokens(overhead_tokens: int, messages: list[Any]) -> int:
+    """Estimate a request whose system prompt and tools already cost ``overhead_tokens``."""
+    message_tokens = approximate_request_tokens(
+        SimpleNamespace(system_message=None, messages=messages, tools=None)
+    )
+    if overhead_tokens and message_tokens:
+        return overhead_tokens + 1 + message_tokens
+    return overhead_tokens + message_tokens
 
 
 class CostCeilingError(RuntimeError):
@@ -178,11 +227,11 @@ class CostGuard:
             self._warned = True
 
     def worst_case_usd(self, model_id: str) -> Decimal:
-        """Worst-case USD for one call at the configured input cap and max_tokens."""
+        """Worst-case USD for one call at the configured input and output caps."""
         return worst_case_call_usd(
             model_id,
             max_input_tokens=self.settings.max_input_tokens,
-            max_output_tokens=MAX_OUTPUT_TOKENS,
+            max_output_tokens=self.settings.max_output_tokens,
         )
 
     def enforce_input_cap(self, token_count: int) -> None:
@@ -194,7 +243,13 @@ class CostGuard:
                 f"The request is about {token_count} input tokens, over the "
                 f"POC_MAX_INPUT_TOKENS cap of {cap}. The run was stopped before that call."
             )
-            self._alert("stop", spent=spent, estimate=self.worst_case_usd(self._priced_model()), reason=reason)
+            self._alert(
+                "stop",
+                spent=spent,
+                estimate=self.worst_case_usd(self._priced_model()),
+                reason=reason,
+                kind="input_cap",
+            )
 
     def _priced_model(self) -> str:
         return self.settings.anthropic_model
@@ -264,16 +319,36 @@ class CostGuard:
             langsmith_run_id=run_id,
         )
 
-    def _alert(self, level: str, *, spent: Decimal, estimate: Decimal, reason: str) -> None:
-        message = (
-            f"COST ALERT ({level}): spent {format_usd(spent)} USD of "
-            f"{format_usd(self.ceiling)} USD ceiling "
-            f"(warn at {format_usd(self.warn_at)}, stop at {format_usd(self.stop_at)}). "
-            f"{reason}"
-        )
+    def _alert(
+        self,
+        level: str,
+        *,
+        spent: Decimal,
+        estimate: Decimal,
+        reason: str,
+        kind: str = "budget",
+    ) -> None:
+        if kind == "input_cap":
+            label = "INPUT CAP ALERT"
+            message = (
+                f"{label} ({level}): spent {format_usd(spent)} USD of "
+                f"{format_usd(self.ceiling)} USD ceiling "
+                f"(warn at {format_usd(self.warn_at)}, stop at {format_usd(self.stop_at)}). "
+                "This is the input-size cap, not the dollar-spend ceiling. "
+                f"{reason}"
+            )
+        else:
+            label = "COST ALERT"
+            message = (
+                f"{label} ({level}): spent {format_usd(spent)} USD of "
+                f"{format_usd(self.ceiling)} USD ceiling "
+                f"(warn at {format_usd(self.warn_at)}, stop at {format_usd(self.stop_at)}). "
+                f"{reason}"
+            )
         path = _write_alert_file(
             self.settings.data_dir,
             level=level,
+            kind=kind,
             message=message,
             spent=spent,
             ceiling=self.ceiling,
@@ -291,7 +366,7 @@ class CostGuard:
             path=str(path),
         )
         print(message, file=sys.stderr)
-        print(f"COST ALERT file: {path}", file=sys.stderr)
+        print(f"{label} file: {path}", file=sys.stderr)
         if level == "stop":
             raise CostCeilingError(message, alert_path=path)
 
@@ -300,6 +375,7 @@ def _write_alert_file(
     data_dir: Path,
     *,
     level: str,
+    kind: str,
     message: str,
     spent: Decimal,
     ceiling: Decimal,
@@ -313,6 +389,7 @@ def _write_alert_file(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     payload = {
         "level": level,
+        "kind": kind,
         "created_at": datetime.now(UTC).isoformat(),
         "spent_usd": format_usd(spent),
         "ceiling_usd": format_usd(ceiling),
@@ -323,7 +400,8 @@ def _write_alert_file(
         "message": message,
     }
     text = json.dumps(payload, indent=2) + "\n"
-    path = alerts / f"{stamp}-{level}.json"
+    suffix = "input-cap" if kind == "input_cap" else level
+    path = alerts / f"{stamp}-{suffix}.json"
     path.write_text(text, encoding="utf-8")
     (alerts / "latest.json").write_text(text, encoding="utf-8")
     return path

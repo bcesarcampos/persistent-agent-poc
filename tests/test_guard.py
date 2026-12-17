@@ -68,6 +68,30 @@ def test_record_prices_token_usage(tmp_path) -> None:
     assert guard.run_spent == Decimal("0.006")
 
 
+def test_configured_output_cap_is_what_a_missing_usage_bills(tmp_path) -> None:
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    guard = _guard(tmp_path, ledger, max_output_tokens=8192)
+    recorded = guard.record_model_call(
+        configured_model="claude-haiku-5-5",
+        response_model=None,
+        usage=None,
+    )
+    at_default = worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_000,
+        max_output_tokens=8192,
+    )
+    at_old_cap = worst_case_call_usd(
+        "claude-haiku-5-5",
+        max_input_tokens=100_000,
+        max_output_tokens=2048,
+    )
+    assert recorded.cost_usd == at_default
+    assert recorded.cost_usd > at_old_cap
+    # Still far under the $5 gap between the $45 stop line and the $50 ceiling.
+    assert recorded.cost_usd < Decimal("0.05")
+
+
 def test_missing_usage_records_the_estimate_instead_of_zero(tmp_path) -> None:
     ledger = Ledger(tmp_path / "cost_ledger.sqlite")
     guard = _guard(tmp_path, ledger)
@@ -146,6 +170,75 @@ def test_input_cap_refuses_before_a_call(tmp_path) -> None:
     guard.enforce_input_cap(100_000)
     with pytest.raises(CostCeilingError, match="POC_MAX_INPUT_TOKENS"):
         guard.enforce_input_cap(100_001)
+
+
+def test_input_cap_stop_is_not_labeled_as_a_budget_stop(tmp_path, capsys) -> None:
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    guard = _guard(tmp_path, ledger)
+    with pytest.raises(CostCeilingError, match="input-size cap"):
+        guard.enforce_input_cap(100_001)
+    captured = capsys.readouterr().err
+    assert "INPUT CAP ALERT (stop)" in captured
+    assert "COST ALERT (stop)" not in captured
+    assert "not the dollar-spend ceiling" in captured
+    latest = (tmp_path / "alerts" / "latest.json").read_text(encoding="utf-8")
+    assert '"kind": "input_cap"' in latest
+    assert '"level": "stop"' in latest
+    names = [path.name for path in (tmp_path / "alerts").glob("*.json") if path.name != "latest.json"]
+    assert names
+    assert names[0].endswith("-input-cap.json")
+
+
+def test_budget_stop_stays_a_cost_alert(tmp_path, capsys) -> None:
+    ledger = Ledger(tmp_path / "cost_ledger.sqlite")
+    _seed(ledger, "45")
+    guard = _guard(tmp_path, ledger)
+    with pytest.raises(CostCeilingError, match="stop threshold"):
+        guard.check_before_model_call("claude-haiku-5-5")
+    captured = capsys.readouterr().err
+    assert "COST ALERT (stop)" in captured
+    assert "INPUT CAP ALERT" not in captured
+    latest = (tmp_path / "alerts" / "latest.json").read_text(encoding="utf-8")
+    assert '"kind": "budget"' in latest
+
+
+def test_thinking_signature_is_excluded_from_the_input_estimate() -> None:
+    from types import SimpleNamespace
+
+    thinking = "plan the summary"
+    signature = "s" * 50_000
+    with_signature = SimpleNamespace(
+        content=[
+            {"type": "thinking", "thinking": thinking, "signature": signature},
+            {"type": "text", "text": "hi"},
+        ]
+    )
+    without_signature = SimpleNamespace(
+        content=[
+            {"type": "thinking", "thinking": thinking},
+            {"type": "text", "text": "hi"},
+        ]
+    )
+    counted_with = approximate_request_tokens(
+        SimpleNamespace(system_message=None, messages=[with_signature], tools=[])
+    )
+    counted_without = approximate_request_tokens(
+        SimpleNamespace(system_message=None, messages=[without_signature], tools=[])
+    )
+    assert counted_with == counted_without
+    assert counted_with > len(thinking)
+
+    block = SimpleNamespace(type="thinking", thinking=thinking, signature=signature)
+    counted_object = approximate_request_tokens(
+        SimpleNamespace(system_message=None, messages=[SimpleNamespace(content=[block])], tools=[])
+    )
+    assert counted_object == approximate_request_tokens(
+        SimpleNamespace(
+            system_message=None,
+            messages=[SimpleNamespace(content=[{"type": "thinking", "thinking": thinking}])],
+            tools=[],
+        )
+    )
 
 
 def test_request_count_includes_system_prompt_and_full_tool_schema() -> None:

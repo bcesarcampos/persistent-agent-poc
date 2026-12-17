@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from poc_agent.pricing import MAX_OUTPUT_TOKEN_LIMIT, MAX_OUTPUT_TOKENS
+
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_CEILING_USD = Decimal(50)
 MAX_CEILING_USD = Decimal(50)
@@ -16,6 +18,7 @@ DEFAULT_WARN_RATIO = Decimal("0.75")
 DEFAULT_STOP_RATIO = Decimal("0.90")
 MAX_STOP_RATIO = Decimal("0.90")
 DEFAULT_MAX_INPUT_TOKENS = 100_000
+DEFAULT_MAX_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS
 DEFAULT_DATA_DIR = Path("data")
 
 _THREAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -39,6 +42,7 @@ class Settings:
     warn_ratio: Decimal
     stop_ratio: Decimal
     max_input_tokens: int
+    max_output_tokens: int
     data_dir: Path
 
     @classmethod
@@ -59,6 +63,11 @@ class Settings:
         if not (Decimal(0) < warn_ratio < stop_ratio <= Decimal(1)):
             raise ConfigError("Require 0 < POC_COST_WARN_RATIO < POC_COST_STOP_RATIO <= 1")
         max_input_tokens = _positive_int("POC_MAX_INPUT_TOKENS", DEFAULT_MAX_INPUT_TOKENS)
+        max_output_tokens = _positive_int("POC_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS)
+        if max_output_tokens > MAX_OUTPUT_TOKEN_LIMIT:
+            raise ConfigError(
+                f"POC_MAX_OUTPUT_TOKENS cannot be above {MAX_OUTPUT_TOKEN_LIMIT}"
+            )
         data_dir = Path(os.environ.get("POC_DATA_DIR", "") or DEFAULT_DATA_DIR)
         tracing = os.environ.get("LANGSMITH_TRACING", "") == "true"
         return cls(
@@ -72,6 +81,7 @@ class Settings:
             warn_ratio=warn_ratio,
             stop_ratio=stop_ratio,
             max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
             data_dir=data_dir,
         )
 
