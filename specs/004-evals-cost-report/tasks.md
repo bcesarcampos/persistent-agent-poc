@@ -42,7 +42,7 @@
 ## Phase 4: User Story 3 - One LangSmith query, not in CI (Priority: P2)
 
 - [x] T013 [US3] Write failing tests in `tests/test_langsmith_query.py`: a fake client records one read and the written JSON matches it; a sentinel `LANGSMITH_API_KEY` is absent from stdout, stderr, and `data/langsmith_cost.json`; an unset key exits non-zero and makes zero client calls. The tests must not call LangSmith
-- [x] T014 [US3] Implement `scripts/langsmith_cost_query.py`. It reads `LANGSMITH_API_KEY` from the environment only, never logs or prints it, performs one read-only query, and writes `data/langsmith_cost.json` for `poc-agent report`. No dataset create or upload. Bob runs this once; CI does not
+- [x] T014 [US3] Implement `scripts/langsmith_cost_query.py`. It reads `LANGSMITH_API_KEY` from the environment only, never logs or prints it, performs one read-only query, and writes `data/langsmith_cost.json` for `poc-agent report`. No dataset create or upload. The operator runs this once; CI does not
 - [x] T015 [US3] Update `evals/README.md`: the dataset is `evals/fixtures/` only and is not uploaded to LangSmith. A live model eval still needs Bruno's approval, uses guarded `poc-agent run`, and is not part of pytest. Do not add an upload command or a GitHub Actions `schedule:`
 
 ## Phase 5: Regression

@@ -14,7 +14,7 @@ Which persistent-agent patterns from this proof of concept are worth carrying fo
 - Offline evals
 - Cost
 
-This repository does not change the owner's separate cto-os system. Any later use of these patterns happens in that system on its own.
+This repository does not change the owner's other systems. Any later use of these patterns happens in those systems on their own.
 
 ## Evidence
 

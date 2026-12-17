@@ -6,7 +6,7 @@
 
 ## Summary
 
-After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test results, from `poc-agent report`, and from the LangSmith query result if Bob has run it. Add one pytest that checks the report's shape. Write a go or no-go for each pattern and an overall call. Overall `go` is allowed only when Bruno has approved at least one live run and the quoted total is under US$50. Do not call a model to produce the prose. Do not touch cto-os.
+After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test results, from `poc-agent report`, and from the LangSmith query result if the operator has run it. Add one pytest that checks the report's shape. Write a go or no-go for each pattern and an overall call. Overall `go` is allowed only when Bruno has approved at least one live run and the quoted total is under US$50. Do not call a model to produce the prose. Do not touch the owner's other systems.
 
 ## Technical Context
 
@@ -24,7 +24,7 @@ After PR3 and PR4 are merged, fill `docs/decision-report.md` from their test res
 
 **Performance Goals**: not applicable
 
-**Constraints**: constitution. No secrets in the markdown. No external writes. No cto-os diff. No CI schedule. Haiku 5.5 and US$50 remain the limits the report judges, not limits the report changes.
+**Constraints**: constitution. No secrets in the markdown. No external writes. No diff against the owner's other systems. No CI schedule. Haiku 5.5 and US$50 remain the limits the report judges, not limits the report changes.
 
 **Scale/Scope**: one document, five rows, one recommendation
 
@@ -91,7 +91,7 @@ Overall: no-go
 
 The example shows the shape, not a predicted result. Each line is `go` or `no-go` from the evidence row for that pattern. `Overall: go` is written only when the report also records a live run Bruno approved and a total strictly under US$50. Otherwise `Overall: no-go`.
 
-The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, local cost guard, file memory, the daily 08:00 America/Sao_Paulo tick, offline evals) and states that adopting it, if the overall call is go, happens later outside this repository. This POC did not modify cto-os.
+The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, local cost guard, file memory, the daily 08:00 America/Sao_Paulo tick, offline evals) and states that adopting it, if the overall call is go, happens later outside this repository. This POC did not modify the owner's other systems.
 
 ### What the author runs
 
@@ -109,7 +109,7 @@ The next paragraph names the stack (Deep Agents, LangGraph SQLite checkpointer, 
 - the evidence table has no `TBD`
 - the file contains the five `Pattern:` lines and one `Overall: go` or `Overall: no-go` line
 - if the overall line is `go`, the file also names Bruno's approved live run and a total under 50
-- the file contains `cto-os` only as the system that was not modified
+- the file names the owner's other systems only as systems that were not modified
 - the file does not contain `ANTHROPIC_API_KEY=` with a non-empty value (the name may appear only to say keys are absent)
 
 The test does not shell out to a model.
@@ -120,4 +120,4 @@ Per-pattern calls plus an overall call is the decision the owner asked for. The 
 
 ## Constitution check after design
 
-The only product change is the report and its shape test. No agent behavior, no spend started by the report, no cto-os, no secrets. An overall `go` still depends on a live run Bruno approves under the existing ceiling. Gate passes. The constitution does not need an amendment.
+The only product change is the report and its shape test. No agent behavior, no spend started by the report, no edits to the owner's other systems, no secrets. An overall `go` still depends on a live run Bruno approves under the existing ceiling. Gate passes. The constitution does not need an amendment.

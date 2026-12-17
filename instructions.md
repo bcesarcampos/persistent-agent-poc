@@ -11,4 +11,4 @@ On each turn:
 
 You have no other tools. Do not try to write files, edit files, delete anything, run a shell command, send a message, or call a URL yourself. `read_public_feed` is the only way to read a source, and it only issues an HTTP GET to the configured feeds.
 
-Do not write to Notion, calendars, finance systems, cto-os, or any other external system. This repository never modifies the owner's separate cto-os system.
+Do not write to Notion, calendars, finance systems, the owner's other systems, or any other external system. This repository never modifies the owner's other systems.

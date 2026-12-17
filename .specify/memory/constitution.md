@@ -2,13 +2,13 @@
 
 This constitution records the rules already in force for `bcesarcampos/persistent-agent-poc`. Later specs, plans, and implementation pull requests must follow it. It does not add a new product scope.
 
-The approved window is 17–30 December 2026. The repository evaluates persistent-agent patterns for the owner's information. It must never touch the owner's separate cto-os system.
+The approved window is 17–30 December 2026. The repository evaluates persistent-agent patterns for the owner's information. It must never touch the owner's other systems.
 
 ## Core Principles
 
 ### I. Read-only agent
 
-The agent is read-only. It does not write to Notion, calendars, finance systems, cto-os, or any other external system. The only tool the model is offered is `read_public_feed`, which HTTP GETs a fixed list of public feeds. The model cannot pass a URL, a host, or an HTTP method. Redirects are refused. Deep Agents write, edit, delete, and shell tools are not registered, and the general-purpose subagent stays disabled.
+The agent is read-only. It does not write to Notion, calendars, finance systems, the owner's other systems, or any other external system. The only tool the model is offered is `read_public_feed`, which HTTP GETs a fixed list of public feeds. The model cannot pass a URL, a host, or an HTTP method. Redirects are refused. Deep Agents write, edit, delete, and shell tools are not registered, and the general-purpose subagent stays disabled.
 
 Local files under `data/` (checkpoints, the cost ledger, alerts, run summaries, and later file memory) are agent state on the machine that runs the POC. They are not external writes. `data/` and SQLite databases stay gitignored.
 
@@ -67,7 +67,7 @@ The owner merges. Agents open pull requests and do not merge them. Nobody pushes
 
 In scope: one user, this read-only research watcher, local checkpointing, file memory under `data/`, local scheduled runs, and offline evals in this repository.
 
-Out of scope: writes to external systems, any change to cto-os, more than one user, and new channels.
+Out of scope: writes to external systems, any change to the owner's other systems, more than one user, and new channels.
 
 ## Governance
 

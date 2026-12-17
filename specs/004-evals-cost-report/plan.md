@@ -6,7 +6,7 @@
 
 ## Summary
 
-Commit 20 JSON fixtures and pure-Python graders under `evals/fixtures/`. The two changes are one prompt change and one model-output change. Pytest scores both and fails if a passing grade regresses. Add `poc-agent report` for the ledger, reuse rate, and resume results. LangSmith figures come from one read-only query Bob runs once via `scripts/langsmith_cost_query.py`, using `LANGSMITH_API_KEY` from the environment. The script never logs or prints the key and writes the result into the report. CI mocks that call and does not upload fixtures.
+Commit 20 JSON fixtures and pure-Python graders under `evals/fixtures/`. The two changes are one prompt change and one model-output change. Pytest scores both and fails if a passing grade regresses. Add `poc-agent report` for the ledger, reuse rate, and resume results. LangSmith figures come from one read-only query the operator runs once via `scripts/langsmith_cost_query.py`, using `LANGSMITH_API_KEY` from the environment. The script never logs or prints the key and writes the result into the report. CI mocks that call and does not upload fixtures.
 
 ## Technical Context
 
@@ -26,7 +26,7 @@ Commit 20 JSON fixtures and pure-Python graders under `evals/fixtures/`. The two
 
 **Constraints**: constitution. Guard remains mandatory for any live call, and this plan adds no live call. Haiku 5.5 only. Ceiling US$50. Tests never call the network.
 
-**Scale/Scope**: 20 cases, 5 graders, one prompt variant and one model-output variant each, one report command, one operator query script. One user. Bob runs the query once.
+**Scale/Scope**: 20 cases, 5 graders, one prompt variant and one model-output variant each, one report command, one operator query script. One user. The operator runs the query once.
 
 ## Constitution Check
 
@@ -39,7 +39,7 @@ Commit 20 JSON fixtures and pure-Python graders under `evals/fixtures/`. The two
 - Haiku-only: fixture labels may name only `claude-haiku-5-5` for the baseline. The model-output variant is still a fixture; its label may be a second id only as text inside the JSON. The code must not call that id.
 - Delivery: implementation is PR4, after PR3 merges. One pull request. Owner merges. Do not edit the CI workflow.
 
-The two regression changes are one prompt change and one model-output change. LangSmith numbers are Bob's one query, not ledger reconciliation rows. Fixtures stay under `evals/fixtures/` and are not uploaded.
+The two regression changes are one prompt change and one model-output change. LangSmith numbers are the operator's one query, not ledger reconciliation rows. Fixtures stay under `evals/fixtures/` and are not uploaded.
 
 ## Project Structure
 
@@ -62,7 +62,7 @@ evals/prompts/variant.md          # the prompt change text, not wired to a live 
 evals/graders.py                  # G1–G5, pure functions
 src/poc_agent/report.py           # text report from Ledger plus the query result file
 src/poc_agent/cli.py              # `report` subcommand; does not call LangSmith
-scripts/langsmith_cost_query.py   # one read-only query; Bob runs it once
+scripts/langsmith_cost_query.py   # one read-only query; the operator runs it once
 tests/test_evals.py
 tests/test_report.py
 tests/test_langsmith_query.py     # fake client; asserts the key is not printed
@@ -111,7 +111,7 @@ Regression: for each case, for each grader key, if baseline is true and a varian
 - one `invocation=<id> spent_usd=<amount> calls=<n>` line per invocation id in `calls`
 - `reuse_rate=<reused>/<total>` or `reuse_rate=unavailable` when there are no trigger rows
 - `resume=<point> pass=<true|false>` for each object in the JSON file, or `resume_results=unavailable`
-- `langsmith_total_usd=<amount>` from `data/langsmith_cost.json` when Bob's query has written it, labeled `source=langsmith_query`. If that file is absent, print `langsmith=not_queried`. Do not fill this line from ledger reconciliation rows.
+- `langsmith_total_usd=<amount>` from `data/langsmith_cost.json` when the operator's query has written it, labeled `source=langsmith_query`. If that file is absent, print `langsmith=not_queried`. Do not fill this line from ledger reconciliation rows.
 
 `render` does not construct a LangSmith client. The client lives only in `scripts/langsmith_cost_query.py`.
 
@@ -131,7 +131,7 @@ Suggested JSON: `{"points": [{"name": "before-first-get", "passed": true, "repea
 - Does not accept the key as an argument. Does not write the key into `data/langsmith_cost.json`, stdout, stderr, or a log.
 - Performs one read-only LangSmith query for project spend. It does not create a dataset, upload fixtures, or post runs.
 - Writes `data/langsmith_cost.json` (under `POC_DATA_DIR`, gitignored) with the totals and `source=langsmith_query`. `poc-agent report` includes that file.
-- Bob runs this script once. CI does not run it against LangSmith.
+- The operator runs this script once. CI does not run it against LangSmith.
 
 Tests pass a fake client into the query function and a sentinel string as the key. They assert the sentinel is absent from captured stdout, stderr, and the JSON file. They assert the unset-key path makes zero client calls. They do not skip a live network test; the live call is not part of pytest.
 
@@ -155,4 +155,4 @@ The dataset stays in git. An upload would be an external write the constitution 
 
 ## Constitution check after design
 
-Offline graders, report command does not call LangSmith, CI does not call LangSmith, the key is never printed, no dataset upload, no new model call, Haiku allowlist unchanged, PR4 only after PR3. The one live read is Bob's operator run, not an agent tool and not a test. Gate passes. The constitution does not need an amendment: tests still never call the network, CI still has no API key, and the query does not write to LangSmith.
+Offline graders, report command does not call LangSmith, CI does not call LangSmith, the key is never printed, no dataset upload, no new model call, Haiku allowlist unchanged, PR4 only after PR3. The one live read is the operator's run, not an agent tool and not a test. Gate passes. The constitution does not need an amendment: tests still never call the network, CI still has no API key, and the query does not write to LangSmith.
