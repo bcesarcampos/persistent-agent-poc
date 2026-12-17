@@ -4,9 +4,10 @@ The harness writes ``data/memory/reported.json`` by renaming a temporary file
 in the same directory. The model is not given a tool that writes this file. A later paid run is told, in the user message
 only, to leave stored source URLs out of the new summary and not to label
 them as previously reported. The harness then deletes those URLs from the
-summary it stores, and drops a line that was only a label for a removed URL
-(so a removed feed endpoint cannot leave a dangling ``feed:`` line). The
-memory file keeps the URLs. Item links that are not already stored are kept.
+summary it stores. A line is dropped only when that deletion leaves it
+dangling, such as a ``feed:`` label or an empty bullet. A heading that never
+held the URL stays. The memory file keeps the URLs. Item links that are not
+already stored, and that do not already appear in an earlier summary, are kept.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 _SOURCE_URL = re.compile(r"^source_url:[ \t]*(\S+)", re.MULTILINE)
+_HTTPS_URL = re.compile(r"https://[^\s<>\"'`]+")
+_URL_TRAILING = ".,;:!?)"
 # A line whose only job was to introduce a URL that has now been removed.
 # "arXiv feed:" and "- **feed:**" match. A sentence that merely contains
 # the word "feed" does not, and neither does "feedback:".
@@ -113,6 +116,44 @@ def source_urls_from_text(text: str) -> list[str]:
     return _SOURCE_URL.findall(text)
 
 
+def https_urls_in_text(text: str) -> list[str]:
+    """https URLs in ``text``, in first-seen order, without trailing punctuation."""
+    found: list[str] = []
+    for match in _HTTPS_URL.findall(text):
+        cleaned = match.rstrip(_URL_TRAILING)
+        while cleaned.endswith(")") and cleaned.count("(") < cleaned.count(")"):
+            cleaned = cleaned[:-1]
+        if cleaned and cleaned not in found:
+            found.append(cleaned)
+    return found
+
+
+def stored_summary_urls(data_dir: Path) -> list[str]:
+    """https URLs already written into saved summaries, in first-seen order.
+
+    Older runs stored feed endpoints in ``source_urls`` and left item links
+    only in the summary text. Those links still count as already reported.
+    """
+    found: list[str] = []
+    for record in load_reports(data_dir):
+        summary = usable_summary(record.get("summary"))
+        if summary is None:
+            continue
+        for url in https_urls_in_text(summary):
+            if url not in found:
+                found.append(url)
+    return found
+
+
+def reported_urls_to_omit(data_dir: Path) -> list[str]:
+    """URLs a new summary must leave out: stored sources plus summary links."""
+    found: list[str] = []
+    for url in [*stored_source_urls(data_dir), *stored_summary_urls(data_dir)]:
+        if url not in found:
+            found.append(url)
+    return found
+
+
 def omit_note(urls: list[str]) -> str:
     """Local instruction to leave stored URLs out of the next summary.
 
@@ -139,29 +180,58 @@ def strip_reported_urls(text: str, urls: list[str]) -> str:
 
     A markdown link whose target is a stored URL becomes its title as plain
     text. An empty title is dropped, so the summary does not keep ``[title]()``.
-    A line that only labeled a removed URL, including one that ends in
-    ``feed:``, is dropped. So is a bullet left with nothing after the marker.
-    Other lines, including item URLs that were not stored, stay.
+    A line is removed only when a stored URL was stripped from that line and
+    what remains is dangling: a ``feed:`` label, or a bullet with nothing
+    after the marker. A heading such as ``**arXiv feed:**`` that never
+    contained the URL stays, and so does an empty bullet that was already empty.
     """
-    cleaned = text
-    for url in sorted({url for url in urls if url}, key=len, reverse=True):
+    targets = sorted({url for url in urls if url}, key=len, reverse=True)
+    if not targets:
+        return text
+    lines = text.splitlines()
+    kept: list[str] = []
+    edited = False
+    dropped = False
+    for line in lines:
+        updated, removed = _strip_urls_from_line(line, targets)
+        if removed and _is_dangling_line(updated):
+            edited = True
+            dropped = True
+            continue
+        if updated != line:
+            edited = True
+        kept.append(updated)
+    if not edited:
+        return text
+    body = "\n".join(kept)
+    if dropped:
+        return body.strip()
+    return body
+
+
+def _strip_urls_from_line(line: str, urls: list[str]) -> tuple[str, bool]:
+    updated = line
+    removed = False
+    for url in urls:
+        if url not in updated:
+            continue
         link = re.compile(r"\[([^\]]*)\]\(\s*" + re.escape(url) + r"\s*\)")
-        cleaned = link.sub(_markdown_title, cleaned)
-        cleaned = cleaned.replace(url, "")
-    cleaned = re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, cleaned)
-    return _drop_dangling_lines(cleaned)
+        # Do not eat a longer URL that merely starts with this one.
+        bare = re.compile(re.escape(url) + r"(?![\w./?=&%#~:+-])")
+        replaced = bare.sub("", link.sub(_markdown_title, updated))
+        if replaced != updated:
+            removed = True
+            updated = replaced
+    if removed:
+        updated = re.sub(r"\[([^\]]*)\]\(\s*\)", _markdown_title, updated)
+    return updated, removed
 
 
 def _is_dangling_line(line: str) -> bool:
-    return _DANGLING_FEED_LINE.fullmatch(line) is not None or _DANGLING_BULLET_LINE.fullmatch(line) is not None
-
-
-def _drop_dangling_lines(text: str) -> str:
-    lines = text.splitlines()
-    kept = [line for line in lines if not _is_dangling_line(line)]
-    if len(kept) == len(lines):
-        return text
-    return "\n".join(kept).strip()
+    return (
+        _DANGLING_FEED_LINE.fullmatch(line) is not None
+        or _DANGLING_BULLET_LINE.fullmatch(line) is not None
+    )
 
 
 def append_missing_item_urls(summary: str, item_urls: list[str], omitted: list[str]) -> str:

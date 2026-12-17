@@ -47,6 +47,7 @@ from poc_agent.memory import (
     append_missing_item_urls,
     append_report,
     model_input,
+    reported_urls_to_omit,
     source_urls_from_text,
     stored_source_urls,
     strip_reported_urls,
@@ -269,14 +270,15 @@ def run_thread(
             "configurable": {"thread_id": thread_id},
             "recursion_limit": 50,
         }
-        prior_urls = stored_source_urls(settings.data_dir)
+        stored_urls = stored_source_urls(settings.data_dir)
+        omitted_urls = reported_urls_to_omit(settings.data_dir)
         result = agent.invoke(
-            {"messages": [{"role": "user", "content": model_input(job, prior_urls)}]},
+            {"messages": [{"role": "user", "content": model_input(job, stored_urls)}]},
             config,
         )
     feed_failures = _feed_failures(result)
-    answer = strip_reported_urls(_final_answer(result), prior_urls)
-    answer = append_missing_item_urls(answer, _item_urls(result), prior_urls)
+    answer = strip_reported_urls(_final_answer(result), omitted_urls)
+    answer = append_missing_item_urls(answer, _item_urls(result), omitted_urls)
     output_path = _write_output(
         settings.data_dir,
         thread_id=thread_id,
@@ -471,9 +473,21 @@ def _feed_failures(result: dict[str, Any]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _tool_texts(result: dict[str, Any]) -> list[str]:
+def _current_tick_messages(messages: list[Any]) -> list[Any]:
+    """Messages from the latest user turn through the end of ``messages``.
+
+    Earlier ticks stay in the checkpoint. Their tool results are not this
+    tick's sources. When the thread has no user message, every message is
+    part of the only turn.
+    """
+    if not any(_is_human(message) for message in messages):
+        return list(messages)
+    return list(messages[_last_human_index(messages) :])
+
+
+def _tool_texts(messages: list[Any]) -> list[str]:
     found: list[str] = []
-    for message in result.get("messages") or []:
+    for message in messages:
         if not isinstance(message, ToolMessage):
             continue
         content = message.content
@@ -481,24 +495,28 @@ def _tool_texts(result: dict[str, Any]) -> list[str]:
     return found
 
 
-def _source_urls(result: dict[str, Any]) -> list[str]:
-    """Feed endpoints and item links from tool messages, not the model's answer."""
+def _urls_from_tool_texts(texts: list[str], *, items_only: bool) -> list[str]:
     found: list[str] = []
-    for text in _tool_texts(result):
-        for url in [*source_urls_from_text(text), *item_urls_from_tool_text(text)]:
+    for text in texts:
+        urls = item_urls_from_tool_text(text)
+        if not items_only:
+            urls = [*source_urls_from_text(text), *urls]
+        for url in urls:
             if url not in found:
                 found.append(url)
     return found
+
+
+def _source_urls(result: dict[str, Any]) -> list[str]:
+    """Feed endpoints and item links from this tick's tool messages."""
+    messages = _current_tick_messages(result.get("messages") or [])
+    return _urls_from_tool_texts(_tool_texts(messages), items_only=False)
 
 
 def _item_urls(result: dict[str, Any]) -> list[str]:
-    """Item links from tool messages. Feed endpoints are not included."""
-    found: list[str] = []
-    for text in _tool_texts(result):
-        for url in item_urls_from_tool_text(text):
-            if url not in found:
-                found.append(url)
-    return found
+    """Item links from this tick's tool messages. Feed endpoints are not included."""
+    messages = _current_tick_messages(result.get("messages") or [])
+    return _urls_from_tool_texts(_tool_texts(messages), items_only=True)
 
 
 def history_input_budget(max_input_tokens: int) -> int:

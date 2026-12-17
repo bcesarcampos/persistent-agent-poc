@@ -180,6 +180,76 @@ def test_item_links_survive_and_a_repeated_feed_line_does_not_dangle(tmp_path) -
     assert item_b in records[1]["source_urls"]
 
 
+def test_item_urls_come_only_from_the_current_tick() -> None:
+    from poc_agent.agent import _item_urls, _source_urls
+
+    old = (
+        "source_url: https://export.arxiv.org/api/query?q=old\n\n"
+        '<link href="https://arxiv.org/abs/oldv1" rel="alternate"/>'
+    )
+    new = (
+        "source_url: https://export.arxiv.org/api/query?q=new\n\n"
+        '<link href="https://arxiv.org/abs/newv1" rel="alternate"/>'
+    )
+    result = {
+        "messages": [
+            HumanMessage(content="tick 1"),
+            ToolMessage(content=old, tool_call_id="old"),
+            HumanMessage(content="tick 2"),
+            ToolMessage(content=new, tool_call_id="new"),
+        ]
+    }
+    assert _item_urls(result) == ["https://arxiv.org/abs/newv1"]
+    assert _source_urls(result) == [
+        "https://export.arxiv.org/api/query?q=new",
+        "https://arxiv.org/abs/newv1",
+    ]
+
+
+def test_legacy_summary_link_is_not_appended_from_an_earlier_tool_message(tmp_path) -> None:
+    """A checkpoint can still hold item links that file memory never stored."""
+    item_a = "https://arxiv.org/abs/1111.11111v1"
+    item_b = "https://arxiv.org/abs/2222.22222v1"
+    settings = make_settings(tmp_path, anthropic_api_key="present")
+    opener = _Opener()
+    opener.arxiv = _atom(item_a)
+    opener.hn = _hn("https://example.test/persistent-agents")
+    first = ScriptedChatModel(
+        responses=[
+            _tool("arxiv", "c1"),
+            _tool("hackernews", "c2"),
+            AIMessage(content="Agents moved.", usage_metadata=usage()),
+        ]
+    )
+    run_thread(settings=settings, thread_id="batch", model=first, opener=opener)
+    memory = tmp_path / "memory" / "reported.json"
+    records = json.loads(memory.read_text(encoding="utf-8"))
+    feed_urls = [
+        url
+        for url in records[0]["source_urls"]
+        if "arxiv.org/abs" not in url and "example.test" not in url
+    ]
+    records[0]["source_urls"] = feed_urls
+    records[0]["summary"] = f"Earlier note on {item_a}."
+    memory.write_text(json.dumps(records), encoding="utf-8")
+
+    opener.arxiv = _atom(item_b)
+    second = ScriptedChatModel(
+        responses=[
+            _tool("arxiv", "d1"),
+            _tool("hackernews", "d2"),
+            AIMessage(content="Still moving.\n**arXiv feed:**\n", usage_metadata=usage()),
+        ]
+    )
+    result = run_thread(settings=settings, thread_id="batch", model=second, opener=opener)
+    assert item_a not in result.answer
+    assert item_b in result.answer
+    assert "**arXiv feed:**" in result.answer
+    saved = json.loads(memory.read_text(encoding="utf-8"))
+    assert item_a not in saved[1]["source_urls"]
+    assert item_b in saved[1]["source_urls"]
+
+
 def test_item_urls_come_from_entry_links_and_hn_hits() -> None:
     arxiv = item_urls_from_tool_text(
         "source_url: https://export.arxiv.org/api/query?q=1\n\n"

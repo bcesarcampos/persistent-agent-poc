@@ -187,6 +187,59 @@ def test_omitting_a_reported_feed_url_drops_the_dangling_feed_line_and_keeps_ite
     assert "https://example.test/story" in appended
 
 
+def test_feed_heading_stays_when_no_url_was_stripped_from_that_line() -> None:
+    from poc_agent.memory import strip_reported_urls
+
+    feed = "https://export.arxiv.org/api/query?search_query=all"
+    item = "https://arxiv.org/abs/3333.33333v1"
+    raw = "\n".join(
+        [
+            "**arXiv feed:**",
+            f"- {item}",
+            f"arXiv feed: {feed}",
+            f"- {feed}",
+            "- ",
+        ]
+    )
+    cleaned = strip_reported_urls(raw, [feed])
+    assert "**arXiv feed:**" in cleaned.splitlines()
+    assert item in cleaned
+    assert feed not in cleaned
+    # The empty bullet that never held the feed URL is left alone.
+    assert any(line.strip() == "-" for line in cleaned.splitlines())
+    # The bullet whose only content was the removed URL is gone.
+    assert sum(line.strip() == "-" for line in cleaned.splitlines()) == 1
+
+
+def test_summary_urls_are_omitted_even_when_they_were_not_stored_as_sources(tmp_path) -> None:
+    from poc_agent.memory import (
+        append_missing_item_urls,
+        append_report,
+        reported_urls_to_omit,
+        strip_reported_urls,
+    )
+
+    old = "https://arxiv.org/abs/1111.11111v1"
+    new = "https://arxiv.org/abs/2222.22222v1"
+    feed = "https://export.arxiv.org/api/query?search_query=all"
+    append_report(
+        tmp_path,
+        thread_id="alpha",
+        feeds={"arxiv": "hash"},
+        source_urls=[feed],
+        summary=f"Earlier note on {old}.",
+        output_path=tmp_path / "summary.md",
+    )
+    omitted = reported_urls_to_omit(tmp_path)
+    assert old in omitted
+    assert feed in omitted
+    appended = append_missing_item_urls("Still moving.", [old, new], omitted)
+    assert old not in appended
+    assert new in appended
+    stripped = strip_reported_urls(f"Repeat {old} today.", omitted)
+    assert old not in stripped
+
+
 def test_strip_reported_url_does_not_leave_an_empty_markdown_link() -> None:
     from poc_agent.memory import strip_reported_urls
 
