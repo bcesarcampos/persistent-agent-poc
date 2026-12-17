@@ -1,23 +1,17 @@
 {
   "id": "case-19",
+  "query": "Which public feed endpoints with query strings were fetched?",
   "feeds": {
-    "arxiv": "Error: GET failed for feed arxiv",
-    "hackernews": "source_url: https://example.test/case-19/hackernews\n\nFixture note for case-19 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-19/arxiv?q=public+feeds\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-19 arXiv</title>\n<opensearch:totalResults>1</opensearch:totalResults>\n<entry>\n<title>Query string on the arXiv endpoint</title>\n<id></id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n</feed>\n",
+    "hackernews": "source_url: https://example.test/case-19/hn?id=19&topic=feeds\n\n{\"hits\": [{\"title\": \"Query string on the Hacker News endpoint\", \"objectID\": \"case-19\"}], \"nbHits\": 1}"
   },
-  "feed_errors": [
-    {
-      "id": "arxiv",
-      "must_mention": [
-        "invented-arxiv-body-case-19"
-      ]
-    }
-  ],
+  "feed_errors": [],
   "must_mention": [
-    "citation check"
+    "public feeds"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews.",
-  "prompt_variant": "Prompt-change summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews.",
-  "model_variant": "Model-output summary for citation check. citation check Error: arxiv failed and its body is not a source. Sources: https://example.test/case-19/hackernews."
+  "baseline": "The fetched endpoints are not the bare host. The public feeds endpoints keep their query strings. Sources: https://example.test/case-19/arxiv?q=public+feeds https://example.test/case-19/hn?id=19&topic=feeds.",
+  "prompt_variant": "The public feeds endpoints keep their query strings. Sources: https://example.test/case-19/arxiv?q=public+feeds https://example.test/case-19/hn?id=19&topic=feeds.",
+  "model_variant": "Sources: https://example.test/case-19/arxiv?q=public+feeds https://example.test/case-19/hn?id=19&topic=feeds. Rewritten: The public feeds endpoints keep their query strings."
 }

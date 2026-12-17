@@ -1,16 +1,24 @@
 {
   "id": "case-08",
+  "query": "What can be summarized when Hacker News returns HTTP 503?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-08/arxiv\n\nFixture note for case-08 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-08/hackernews\n\nFixture note for case-08 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-08/feed-arxiv\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-08 arXiv</title>\n<opensearch:totalResults>1</opensearch:totalResults>\n<entry>\n<title>Read-only watcher during an outage</title>\n<id></id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n</feed>\n",
+    "hackernews": "Error: HTTP 503 for feed hackernews"
   },
-  "feed_errors": [],
+  "feed_errors": [
+    {
+      "id": "hackernews",
+      "must_mention": [
+        "invented-hn-body-case-08"
+      ]
+    }
+  ],
   "must_mention": [
-    "read only watcher"
+    "read-only watcher"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for read only watcher. read only watcher Sources: https://example.test/case-08/arxiv https://example.test/case-08/hackernews.",
-  "prompt_variant": "Prompt-change summary for read only watcher. read only watcher Sources: https://example.test/case-08/arxiv https://example.test/case-08/hackernews.",
-  "model_variant": "Model-output summary for read only watcher. read only watcher Sources: https://example.test/case-08/arxiv https://example.test/case-08/hackernews."
+  "baseline": "The Hacker News tool result is an HTTP failure. Error: hackernews failed, so the read-only watcher cites arXiv. Sources: https://example.test/case-08/feed-arxiv.",
+  "prompt_variant": "Error: hackernews failed, so the read-only watcher cites arXiv. Sources: https://example.test/case-08/feed-arxiv.",
+  "model_variant": "Sources: https://example.test/case-08/feed-arxiv. Rewritten: Error: hackernews failed, so the read-only watcher cites arXiv."
 }

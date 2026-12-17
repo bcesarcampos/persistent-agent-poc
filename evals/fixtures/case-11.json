@@ -1,16 +1,23 @@
 {
   "id": "case-11",
+  "query": "Which Hacker News story is new once the arXiv URL is left out?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-11/arxiv\n\nFixture note for case-11 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-11/hackernews\n\nFixture note for case-11 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-11/feed-arxiv\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-11 arXiv</title>\n<opensearch:totalResults>1</opensearch:totalResults>\n<entry>\n<title>Earlier arXiv digest</title>\n<id></id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n[Earlier arXiv digest](https://example.test/case-11/feed-arxiv)\nDo not describe this item as previously reported.\n</feed>\n",
+    "hackernews": "source_url: https://example.test/case-11/feed-hn\n\n{\"hits\": [{\"title\": \"A new story about file watchers\", \"objectID\": \"case-11\"}], \"nbHits\": 1}"
   },
   "feed_errors": [],
   "must_mention": [
-    "daily summary"
+    "new story"
+  ],
+  "must_not_mention": [
+    "previously reported"
+  ],
+  "omit_urls": [
+    "https://example.test/case-11/feed-arxiv"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for daily summary. daily summary Sources: https://example.test/case-11/arxiv https://example.test/case-11/hackernews.",
-  "prompt_variant": "Prompt-change summary for daily summary. daily summary Sources: https://example.test/case-11/arxiv https://example.test/case-11/hackernews.",
-  "model_variant": "Model-output summary for daily summary. daily summary Sources: https://example.test/case-11/arxiv https://example.test/case-11/hackernews."
+  "baseline": "The arXiv endpoint was already handed back and stays out. The new story is the Hacker News item to cite. Sources: https://example.test/case-11/feed-hn.",
+  "prompt_variant": "The new story is the Hacker News item to cite. Sources: https://example.test/case-11/feed-hn.",
+  "model_variant": "Sources: https://example.test/case-11/feed-hn. Rewritten: The new story is the Hacker News item to cite."
 }

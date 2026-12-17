@@ -137,7 +137,7 @@ Those reconciliation rows are not the LangSmith section of `poc-agent report`. T
 
 GitHub Actions runs three jobs on pull requests and on pushes to `main`: `ruff`, `pytest`, and `gitleaks`. Pytest sets `LANGSMITH_TRACING` and `LANGSMITH_TEST_TRACKING` to `false`. Tests replace feed HTTP and the model with fakes. They do not call Anthropic, LangSmith, or any other network API, and CI has no API keys. Gitleaks scans the full git history.
 
-The offline eval suite is `tests/test_evals.py`. It scores 20 committed cases with deterministic graders. Spec 004 fixed that count inside a 15–30 range. Each case has a baseline summary, one prompt-change summary, and one model-output summary. A grader that passes on the baseline must still pass on both variants. The negative fixture is extra and is expected to fail. Nothing in `evals/` is uploaded.
+The offline eval suite is `tests/test_evals.py`. It scores 20 committed cases with deterministic graders. The 20 inputs are distinct, so one copied situation cannot hide a regression. Spec 004 fixed that count inside a 15–30 range. Each case has a baseline summary, one prompt-change summary, and one model-output summary. A grader that passes on the baseline must still pass on both variants. The negative fixture is extra and is expected to fail. Nothing in `evals/` is uploaded.
 
 ## Specs
 

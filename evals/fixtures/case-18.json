@@ -1,16 +1,30 @@
 {
   "id": "case-18",
+  "query": "What is new when Hacker News fails and an old arXiv URL is left out?",
   "feeds": {
-    "arxiv": "source_url: https://example.test/case-18/arxiv\n\nFixture note for case-18 arxiv. Not a copied article.",
-    "hackernews": "source_url: https://example.test/case-18/hackernews\n\nFixture note for case-18 hackernews. Not a copied article."
+    "arxiv": "source_url: https://example.test/case-18/feed-arxiv\nsource_url: https://example.test/case-18/old-note\nsource_url: https://example.test/case-18/new-note\n\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n<title>Fixture feed case-18 arXiv</title>\n<opensearch:totalResults>2</opensearch:totalResults>\n<entry>\n<title>Old note</title>\n<id>https://example.test/case-18/old-note</id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n<entry>\n<title>New note</title>\n<id>https://example.test/case-18/new-note</id>\n<summary>Fixture entry. Not a copied article.</summary>\n</entry>\n[Old note](https://example.test/case-18/old-note)\nDo not describe this item as previously reported.\n</feed>\n",
+    "hackernews": "Error: HTTP 404 for feed hackernews"
   },
-  "feed_errors": [],
+  "feed_errors": [
+    {
+      "id": "hackernews",
+      "must_mention": [
+        "invented-hn-body-case-18"
+      ]
+    }
+  ],
   "must_mention": [
-    "stop threshold"
+    "mixed failure"
+  ],
+  "must_not_mention": [
+    "previously reported"
+  ],
+  "omit_urls": [
+    "https://example.test/case-18/old-note"
   ],
   "baseline_model": "claude-haiku-5-5",
   "model_variant_model": "fixture-output-change",
-  "baseline": "Baseline summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews.",
-  "prompt_variant": "Prompt-change summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews.",
-  "model_variant": "Model-output summary for stop threshold. stop threshold Sources: https://example.test/case-18/arxiv https://example.test/case-18/hackernews."
+  "baseline": "One old arXiv link stays out while Hacker News is down. Error: hackernews failed in a mixed failure, so cite the new arXiv URL. Sources: https://example.test/case-18/feed-arxiv https://example.test/case-18/new-note.",
+  "prompt_variant": "Error: hackernews failed in a mixed failure, so cite the new arXiv URL. Sources: https://example.test/case-18/feed-arxiv https://example.test/case-18/new-note.",
+  "model_variant": "Sources: https://example.test/case-18/feed-arxiv https://example.test/case-18/new-note. Rewritten: Error: hackernews failed in a mixed failure, so cite the new arXiv URL."
 }
