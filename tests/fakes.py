@@ -11,6 +11,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
 from poc_agent.config import Settings
+from poc_agent.pricing import MAX_OUTPUT_TOKENS
 
 
 def make_settings(data_dir: Path, **overrides: object) -> Settings:
@@ -26,6 +27,7 @@ def make_settings(data_dir: Path, **overrides: object) -> Settings:
         "warn_ratio": Decimal("0.75"),
         "stop_ratio": Decimal("0.90"),
         "max_input_tokens": 100_000,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "data_dir": data_dir,
     }
     values.update(overrides)

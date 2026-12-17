@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,8 @@ SCHEDULE_ID = "research-watcher"
 SCHEDULE_TZ = "America/Sao_Paulo"
 SCHEDULE_CRON = "0 8 * * *"
 FAILURE_LOG = "schedule.log"
+# The first <updated> before any <entry> is the query time, not a paper.
+_FEED_UPDATED = re.compile(r"<updated\b[^>]*>.*?</updated>", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -40,8 +43,25 @@ class TickResult:
 
 
 def content_hash(feed_id: str, *, opener: Opener | None = None) -> str:
-    """SHA-256 hex digest of the exact string ``fetch_feed`` returns."""
-    return hash_feed_text(fetch_feed(feed_id, opener=opener))
+    """SHA-256 hex digest of the canonical string for one fetched feed."""
+    return hash_feed_text(canonical_feed_text(feed_id, fetch_feed(feed_id, opener=opener)))
+
+
+def canonical_feed_text(feed_id: str, text: str) -> str:
+    """Text change detection hashes.
+
+    ``fetch_feed`` still returns the raw body to the model. For arXiv, the
+    Atom feed rewrites its top-level ``<updated>`` timestamp on every fetch
+    even when the entries are unchanged. That element is removed before
+    hashing. An ``<updated>`` inside an ``<entry>`` stays, so a changed paper
+    still changes the digest. Other feeds are hashed as returned.
+    """
+    if feed_id != "arxiv":
+        return text
+    entry_at = text.find("<entry")
+    head, tail = (text, "") if entry_at < 0 else (text[:entry_at], text[entry_at:])
+    head, _count = _FEED_UPDATED.subn("", head, count=1)
+    return head + tail
 
 
 def hash_feed_text(text: str) -> str:
@@ -85,7 +105,9 @@ def tick(
             return _record_failure(ledger, settings, thread_id, feed_id, text)
         texts[feed_id] = text
 
-    hashes = {feed_id: hash_feed_text(text) for feed_id, text in texts.items()}
+    hashes = {
+        feed_id: hash_feed_text(canonical_feed_text(feed_id, text)) for feed_id, text in texts.items()
+    }
     digest = combined_hash(hashes)
     detail = json.dumps({"feeds": hashes}, sort_keys=True)
     snapshot = _latest_snapshot(ledger)

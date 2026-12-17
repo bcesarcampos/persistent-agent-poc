@@ -6,6 +6,8 @@ Redirects are rejected. Nothing in this module sends a request body.
 
 from __future__ import annotations
 
+import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -47,6 +49,11 @@ PUBLIC_FEEDS: dict[str, dict[str, str]] = {
 }
 
 Opener = Callable[..., Any]
+
+_LINK_TAG = re.compile(r"<link\b[^>]*/?>", re.IGNORECASE)
+_ATTR = re.compile(r"""([:\w]+)[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')""")
+_SOURCE_URL = re.compile(r"^source_url:[ \t]*(\S+)", re.MULTILINE)
+_HN_ITEM = "https://news.ycombinator.com/item?id="
 
 
 class FeedFetchError(ValueError):
@@ -113,6 +120,65 @@ def fetch_feed(feed_id: str, *, opener: Opener | None = None, timeout: float = 1
     if len(text) > MAX_RESPONSE_CHARS:
         text = text[:MAX_RESPONSE_CHARS] + "\n[truncated]"
     return f"source_url: {url}\n\n{text}"
+
+
+def item_urls_from_tool_text(text: str) -> list[str]:
+    """Item links in one ``read_public_feed`` result, not the feed endpoint.
+
+    arXiv contributes each entry's ``rel="alternate"`` https link. Hacker
+    News contributes each hit's ``url`` when it is https, otherwise the
+    discussion URL for that ``objectID``. A body that is neither is empty.
+    """
+    source = _SOURCE_URL.findall(text)
+    body = text.split("\n\n", 1)[1] if "\n\n" in text else text
+    feed_url = source[0] if source else ""
+    if "arxiv.org" in feed_url:
+        return _arxiv_item_urls(body)
+    if "hn.algolia.com" in feed_url or "news.ycombinator.com" in feed_url:
+        return _hackernews_item_urls(body)
+    if "<feed" in body or "<entry" in body:
+        return _arxiv_item_urls(body)
+    return _hackernews_item_urls(body)
+
+
+def _arxiv_item_urls(body: str) -> list[str]:
+    found: list[str] = []
+    for tag in _LINK_TAG.findall(body):
+        attrs: dict[str, str] = {}
+        for match in _ATTR.finditer(tag):
+            value = match.group(2) if match.group(2) is not None else match.group(3) or ""
+            attrs[match.group(1)] = value
+        if attrs.get("rel") != "alternate":
+            continue
+        href = attrs.get("href") or ""
+        if href.startswith("https://") and href not in found:
+            found.append(href)
+    return found
+
+
+def _hackernews_item_urls(body: str) -> list[str]:
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return []
+    hits = payload.get("hits") if isinstance(payload, dict) else None
+    if not isinstance(hits, list):
+        return []
+    found: list[str] = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        url = hit.get("url")
+        if isinstance(url, str) and url.startswith("https://"):
+            if url not in found:
+                found.append(url)
+            continue
+        object_id = hit.get("objectID")
+        if isinstance(object_id, str) and object_id.isdigit():
+            discussion = f"{_HN_ITEM}{object_id}"
+            if discussion not in found:
+                found.append(discussion)
+    return found
 
 
 def build_feed_tool(opener: Opener | None = None) -> Any:

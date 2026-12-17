@@ -11,7 +11,10 @@ directory. A later ``poc-agent run --thread`` on the same id continues that
 thread instead of starting a blank conversation.
 
 After a paid run the harness writes file memory under ``data/memory/``. That
-write is not a model tool. A later run omits source URLs already stored there.
+write is not a model tool. A later run omits source URLs already stored there
+and keeps item links that are not stored yet. Before each model call, turns
+older than the latest user message are compacted so a long shared thread
+stays under the input cap. The checkpoint itself is left intact for resume.
 """
 
 from __future__ import annotations
@@ -26,28 +29,30 @@ from typing import Any
 from uuid import uuid4
 
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Checkpointer
 
 from poc_agent.config import Settings, validate_thread_id
-from poc_agent.feeds import Opener, build_feed_tool
+from poc_agent.feeds import Opener, build_feed_tool, item_urls_from_tool_text
 from poc_agent.guard import (
     CostCeilingError,
     CostGuard,
     approximate_request_tokens,
     approximate_text_tokens,
+    prepared_request_tokens,
 )
 from poc_agent.ledger import Ledger
 from poc_agent.memory import (
+    append_missing_item_urls,
     append_report,
     model_input,
+    reported_urls_to_omit,
     source_urls_from_text,
     stored_source_urls,
     strip_reported_urls,
 )
 from poc_agent.pricing import (
-    MAX_OUTPUT_TOKENS,
     TokenUsage,
     UnknownModelError,
     ensure_model_allowed,
@@ -73,6 +78,10 @@ _HIDDEN_TOOLS = frozenset(
     }
 )
 _PROFILE_READY = False
+# Prepared requests stay at or below this fraction of POC_MAX_INPUT_TOKENS
+# when the current turn fits. 3/5 of the default 100_000 cap is 60_000.
+_HISTORY_BUDGET_NUMERATOR = 3
+_HISTORY_BUDGET_DENOMINATOR = 5
 
 
 class MissingCredentialError(RuntimeError):
@@ -102,7 +111,12 @@ class SmokeResult:
 
 
 class CostGuardMiddleware(AgentMiddleware):
-    """Check the cost guard before each model call and record the call after it."""
+    """Check the cost guard before each model call and record the call after it.
+
+    The check runs on a compacted copy of the thread. Older turns keep their
+    visible summary, not their feed bodies or thinking blocks. The checkpoint
+    is unchanged, so a resume still has the full turn.
+    """
 
     def __init__(self, guard: CostGuard, *, configured_model: str) -> None:
         self.guard = guard
@@ -114,6 +128,7 @@ class CostGuardMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Any,
     ) -> Any:
+        request = self._prepare(request)
         self._before(request)
         response = handler(request)
         self._record(response)
@@ -124,10 +139,25 @@ class CostGuardMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Any,
     ) -> Any:
+        request = self._prepare(request)
         self._before(request)
         response = await handler(request)
         self._record(response)
         return response
+
+    def _prepare(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
+        budget = history_input_budget(self.guard.settings.max_input_tokens)
+        overhead = approximate_request_tokens(request.override(messages=[]))
+        bounded = bound_model_messages(
+            list(request.messages),
+            overhead_tokens=overhead,
+            budget=budget,
+        )
+        if len(bounded) == len(request.messages) and all(
+            left is right for left, right in zip(bounded, request.messages, strict=True)
+        ):
+            return request
+        return request.override(messages=bounded)
 
     def _before(self, request: ModelRequest[Any]) -> None:
         self.guard.enforce_input_cap(approximate_request_tokens(request))
@@ -240,13 +270,15 @@ def run_thread(
             "configurable": {"thread_id": thread_id},
             "recursion_limit": 50,
         }
-        prior_urls = stored_source_urls(settings.data_dir)
+        stored_urls = stored_source_urls(settings.data_dir)
+        omitted_urls = reported_urls_to_omit(settings.data_dir)
         result = agent.invoke(
-            {"messages": [{"role": "user", "content": model_input(job, prior_urls)}]},
+            {"messages": [{"role": "user", "content": model_input(job, stored_urls)}]},
             config,
         )
     feed_failures = _feed_failures(result)
-    answer = strip_reported_urls(_final_answer(result), prior_urls)
+    answer = strip_reported_urls(_final_answer(result), omitted_urls)
+    answer = append_missing_item_urls(answer, _item_urls(result), omitted_urls)
     output_path = _write_output(
         settings.data_dir,
         thread_id=thread_id,
@@ -345,7 +377,7 @@ def _anthropic_model(settings: Settings) -> Any:
     # in extra_body. Sonnet 5.5 raises ValueError locally for temperature != 1.
     return ChatAnthropic(
         model=settings.anthropic_model,
-        max_tokens=MAX_OUTPUT_TOKENS,
+        max_tokens=settings.max_output_tokens,
         max_retries=0,
         timeout=60,
     )
@@ -397,7 +429,7 @@ def _allow_model(settings: Settings) -> None:
         ceiling=settings.cost_ceiling_usd,
         stop_ratio=settings.stop_ratio,
         max_input_tokens=settings.max_input_tokens,
-        max_output_tokens=MAX_OUTPUT_TOKENS,
+        max_output_tokens=settings.max_output_tokens,
     )
 
 
@@ -441,18 +473,154 @@ def _feed_failures(result: dict[str, Any]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _source_urls(result: dict[str, Any]) -> list[str]:
-    """Source URLs from tool messages only, not from the model's own answer."""
+def _current_tick_messages(messages: list[Any]) -> list[Any]:
+    """Messages from the latest user turn through the end of ``messages``.
+
+    Earlier ticks stay in the checkpoint. Their tool results are not this
+    tick's sources. When the thread has no user message, every message is
+    part of the only turn.
+    """
+    if not any(_is_human(message) for message in messages):
+        return list(messages)
+    return list(messages[_last_human_index(messages) :])
+
+
+def _tool_texts(messages: list[Any]) -> list[str]:
     found: list[str] = []
-    for message in result.get("messages") or []:
+    for message in messages:
         if not isinstance(message, ToolMessage):
             continue
         content = message.content
-        text = content if isinstance(content, str) else str(content)
-        for url in source_urls_from_text(text):
+        found.append(content if isinstance(content, str) else str(content))
+    return found
+
+
+def _urls_from_tool_texts(texts: list[str], *, items_only: bool) -> list[str]:
+    found: list[str] = []
+    for text in texts:
+        urls = item_urls_from_tool_text(text)
+        if not items_only:
+            urls = [*source_urls_from_text(text), *urls]
+        for url in urls:
             if url not in found:
                 found.append(url)
     return found
+
+
+def _source_urls(result: dict[str, Any]) -> list[str]:
+    """Feed endpoints and item links from this tick's tool messages."""
+    messages = _current_tick_messages(result.get("messages") or [])
+    return _urls_from_tool_texts(_tool_texts(messages), items_only=False)
+
+
+def _item_urls(result: dict[str, Any]) -> list[str]:
+    """Item links from this tick's tool messages. Feed endpoints are not included."""
+    messages = _current_tick_messages(result.get("messages") or [])
+    return _urls_from_tool_texts(_tool_texts(messages), items_only=True)
+
+
+def history_input_budget(max_input_tokens: int) -> int:
+    """Character budget for one prepared request, well under the input cap.
+
+    The current turn is never trimmed. Older turns are compacted until the
+    estimated request fits here. Three fifths of the default 100_000 cap is
+    60_000, which leaves room for two feed bodies on the current turn.
+    """
+    if max_input_tokens < 1:
+        return 1
+    return max(1, (max_input_tokens * _HISTORY_BUDGET_NUMERATOR) // _HISTORY_BUDGET_DENOMINATOR)
+
+
+def bound_model_messages(
+    messages: list[Any],
+    *,
+    overhead_tokens: int,
+    budget: int,
+) -> list[Any]:
+    """Keep the current turn and as many newer prior summaries as fit.
+
+    Prior turns drop their tool results and thinking blocks. The visible user
+    text and the last assistant summary stay, newest first, until the
+    estimated request is within ``budget``. The current turn (the last human
+    message and everything after it) is kept whole so an in-progress tool
+    loop and a resume can finish. File memory, not this window, is the
+    cross-tick record of every reported source.
+    """
+    start = _last_human_index(messages)
+    current = list(messages[start:])
+    selected: list[Any] = []
+    for turn in reversed(_prior_turns(messages[:start])):
+        trial = list(turn) + selected
+        estimate = prepared_request_tokens(overhead_tokens, trial + current)
+        if estimate > budget:
+            break
+        selected = trial
+    return selected + current
+
+
+def _last_human_index(messages: list[Any]) -> int:
+    last = 0
+    found = False
+    for index, message in enumerate(messages):
+        if _is_human(message):
+            last = index
+            found = True
+    return last if found else 0
+
+
+def _prior_turns(prior: list[Any]) -> list[list[Any]]:
+    turns: list[list[Any]] = []
+    index = 0
+    while index < len(prior):
+        if not _is_human(prior[index]):
+            index += 1
+            continue
+        nxt = index + 1
+        while nxt < len(prior) and not _is_human(prior[nxt]):
+            nxt += 1
+        turn = _compact_turn(prior[index], prior[index + 1 : nxt])
+        if turn:
+            turns.append(turn)
+        index = nxt
+    return turns
+
+
+def _compact_turn(human: Any, rest: list[Any]) -> list[Any] | None:
+    human_text = _visible_text(human)
+    summary = ""
+    for message in rest:
+        if not _is_ai(message):
+            continue
+        text = _message_text(getattr(message, "content", ""))
+        if text.strip():
+            summary = text
+    if not human_text.strip() and not summary.strip():
+        return None
+    turn: list[Any] = []
+    if human_text.strip():
+        turn.append(HumanMessage(content=human_text))
+    if summary.strip():
+        turn.append(AIMessage(content=summary))
+    return turn or None
+
+
+def _visible_text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    return _message_text(content)
+
+
+def _is_human(message: Any) -> bool:
+    if isinstance(message, HumanMessage):
+        return True
+    if isinstance(message, dict):
+        return message.get("role") in {"user", "human"} or message.get("type") in {"human", "user"}
+    return getattr(message, "type", None) in {"human", "user"}
+
+
+def _is_ai(message: Any) -> bool:
+    return isinstance(message, AIMessage) or getattr(message, "type", None) == "ai"
 
 
 def _message_text(content: Any) -> str:
