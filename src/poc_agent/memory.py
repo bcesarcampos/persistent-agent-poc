@@ -35,6 +35,45 @@ def load_reports(data_dir: Path) -> list[dict[str, Any]]:
     return [item for item in payload if isinstance(item, dict)]
 
 
+_LIST_REPR_PREFIX = "[{'type':"
+_SIGNATURE_MARK = "'signature':"
+
+
+def usable_summary(value: object) -> str | None:
+    """Return a summary later runs may reuse, or None when it is missing.
+
+    ``str()`` of a thinking content list starts with ``[{'type':`` or contains
+    ``'signature':``. That value is a missing summary, so an old memory file
+    cannot be reused.
+    """
+    if not isinstance(value, str):
+        return None
+    if value.strip().startswith(_LIST_REPR_PREFIX) or _SIGNATURE_MARK in value:
+        return None
+    if not value.strip():
+        return None
+    return value
+
+
+def memory_summary_blocks_reuse(data_dir: Path, output_path: Path) -> bool:
+    """True when the memory row for ``output_path`` has no usable summary.
+
+    No row for that path does not block reuse. A row whose summary is empty
+    or a persisted content-block list does.
+    """
+    found = False
+    summary: object = None
+    for record in load_reports(data_dir):
+        raw_path = record.get("output_path")
+        if not isinstance(raw_path, str) or Path(raw_path) != output_path:
+            continue
+        found = True
+        summary = record.get("summary")
+    if not found:
+        return False
+    return usable_summary(summary) is None
+
+
 def stored_source_urls(data_dir: Path) -> list[str]:
     """Source URLs kept in file memory, in first-seen order."""
     found: list[str] = []

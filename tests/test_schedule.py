@@ -6,6 +6,7 @@ No network and no live model. Feed HTTP is a fake opener. The model is scripted.
 from __future__ import annotations
 
 import hashlib
+import json
 import subprocess
 import sys
 import urllib.error
@@ -376,6 +377,106 @@ def test_schedule_cli_exits_2_when_the_cost_guard_stops(tmp_path, monkeypatch, c
     captured = capsys.readouterr()
     assert code == 2
     assert "COST ALERT (stop)" in captured.err
+
+
+def test_text_block_summary_is_stored_clean_and_reused(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    opener = _Opener()
+    content = [
+        {"type": "thinking", "thinking": "secret thought", "signature": "sig-value"},
+        {"type": "text", "text": "Persistent agents summary."},
+    ]
+    model = ScriptedChatModel(responses=[_answer_content(content)])
+    first = tick(settings=settings, thread_id="thread-1", model=model, opener=opener)
+    assert first.output_path is not None
+    written = first.output_path.read_text(encoding="utf-8")
+    assert "Persistent agents summary." in written
+    assert "sig-value" not in written
+    assert "secret thought" not in written
+    records = json.loads((tmp_path / "memory" / "reported.json").read_text(encoding="utf-8"))
+    assert records[0]["summary"] == "Persistent agents summary."
+    second = tick(settings=settings, thread_id="thread-1", model=model, opener=opener)
+    assert second.reused is True
+    assert second.paid is False
+    assert len(model.calls) == 1
+
+
+def test_thinking_only_answer_is_not_reused(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    opener = _Opener()
+    built = {"n": 0}
+
+    def factory() -> ScriptedChatModel:
+        built["n"] += 1
+        if built["n"] == 1:
+            content: str | list[dict[str, str]] = [
+                {"type": "thinking", "thinking": "", "signature": "sig-value"}
+            ]
+        else:
+            content = f"answer {built['n']}"
+        return ScriptedChatModel(responses=[_answer_content(content)])
+
+    first = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert first.paid is True
+    assert first.output_path is not None
+    written = first.output_path.read_text(encoding="utf-8")
+    assert "sig-value" not in written
+    records = json.loads((tmp_path / "memory" / "reported.json").read_text(encoding="utf-8"))
+    assert records[0]["summary"] == ""
+    second = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert second.reused is False
+    assert second.paid is True
+    assert built["n"] == 2
+
+
+def test_list_repr_memory_is_not_reused(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    opener = _Opener()
+    built = {"n": 0}
+
+    def factory() -> ScriptedChatModel:
+        built["n"] += 1
+        return ScriptedChatModel(responses=[_answer(f"answer {built['n']}")])
+
+    first = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert first.output_path is not None
+    broken = "[{'type': 'thinking', 'thinking': '', 'signature': 'sig-value'}]"
+    memory = tmp_path / "memory" / "reported.json"
+    records = json.loads(memory.read_text(encoding="utf-8"))
+    records[0]["summary"] = broken
+    memory.write_text(json.dumps(records), encoding="utf-8")
+    assert "sig-value" not in first.output_path.read_text(encoding="utf-8")
+    second = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert second.reused is False
+    assert second.paid is True
+    assert built["n"] == 2
+
+
+def test_list_repr_summary_file_is_not_reused(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    opener = _Opener()
+    built = {"n": 0}
+
+    def factory() -> ScriptedChatModel:
+        built["n"] += 1
+        return ScriptedChatModel(responses=[_answer(f"answer {built['n']}")])
+
+    first = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert first.output_path is not None
+    broken = "[{'type': 'text', 'text': 'hidden', 'signature': 'sig-value'}]"
+    text = first.output_path.read_text(encoding="utf-8")
+    marker = "\n## Answer\n"
+    head, _answer_body = text.split(marker, 1)
+    first.output_path.write_text(f"{head}{marker}\n{broken}\n", encoding="utf-8")
+    (tmp_path / "memory" / "reported.json").unlink()
+    second = tick(settings=settings, thread_id="thread-1", model_factory=factory, opener=opener)
+    assert second.reused is False
+    assert second.paid is True
+    assert built["n"] == 2
+
+
+def _answer_content(content: str | list[dict[str, str]]) -> AIMessage:
+    return AIMessage(content=content, usage_metadata=usage())
 
 
 def test_schedule_runs_at_eight_am_sao_paulo() -> None:

@@ -56,7 +56,7 @@ Every model call goes through the cost guard. The ceiling is US$50 and cannot be
 
 ### User Story 4 - Tracing is opt-in and does not move the guard (Priority: P2)
 
-When `LANGSMITH_TRACING=true`, each priced call adds `poc_cost_usd` on the run and the trace root. After the invocation the ledger compares its total with LangSmith. Tracing off does not construct a client. Status is `attached`, `reconciled`, `mismatch`, `unavailable`, or `tracing_off`.
+When `LANGSMITH_TRACING=true`, each priced call adds `poc_cost_usd` on the run and the trace root. After the invocation the ledger compares its total with LangSmith. Tracing off does not construct a client. Status is `attached`, `reconciled`, `mismatch`, `pending`, `unavailable`, or `tracing_off`. A remote total of 0 or empty while the local cost is above 0 is `pending` after a short wait. `mismatch` is a non-zero remote total that differs by more than 0.000001 USD.
 
 **Why this priority**: Traces are how the owner can compare the ledger later. They are not the guard.
 

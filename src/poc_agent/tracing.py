@@ -8,17 +8,29 @@ When tracing is on, each priced model call adds ``poc_cost_usd`` metadata to
 the current run. After the invocation, the ledger cost is read back from that
 run when the API is reachable. Tracing off skips both steps and does not
 construct a client.
+
+LangSmith often still reports ``total_cost`` as 0 right after the run ends.
+While the local cost is above 0 and the remote cost is 0 or missing, the
+comparison waits with backoff up to ``POC_RECONCILE_MAX_WAIT_SECONDS``
+(default 30). If the cost is still not ready, the status is ``pending``.
+``mismatch`` is a non-zero remote total that differs by more than 0.000001 USD.
+The run is loaded with ``Client.runs.retrieve``.
 """
 
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 from poc_agent.pricing import format_usd, quantize_usd
+
+DEFAULT_RECONCILE_MAX_WAIT_SECONDS = 30.0
+RECONCILE_TOLERANCE_USD = Decimal("0.000001")
+_BACKOFF_STEPS = (1.0, 2.0, 4.0, 8.0)
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,8 @@ def reconcile_invocation(
     local_cost: Decimal,
     child_run_ids: list[str] | None = None,
     read_remote_cost: Callable[[str], Decimal | None] | None = None,
+    sleep: Callable[[float], None] | None = None,
+    max_wait_seconds: float | None = None,
 ) -> Reconciliation:
     """Compare ``local_cost`` with the trace root, or with the sum of child runs.
 
@@ -92,6 +106,10 @@ def reconcile_invocation(
     The root total is used when it is present. Otherwise the distinct child
     LLM runs are summed. A single child id is never treated as the invocation.
     The local ledger stays the source of truth for the guard.
+
+    When the local cost is above zero and LangSmith still reports 0 or None,
+    the read is repeated. ``sleep`` replaces ``time.sleep`` in tests. The wait
+    is capped by ``max_wait_seconds`` or ``POC_RECONCILE_MAX_WAIT_SECONDS``.
     """
     local_cost = quantize_usd(local_cost)
     if not tracing_enabled() or not root_run_id:
@@ -108,18 +126,50 @@ def reconcile_invocation(
             langsmith_cost_usd=None,
             detail="LANGSMITH_API_KEY is unset",
         )
+    sleeper = time.sleep if sleep is None else sleep
+    delays = _backoff_delays(_max_wait_seconds(max_wait_seconds))
+    remote: Decimal | None = None
     try:
-        remote = _reconciled_remote(
-            root_run_id,
-            child_run_ids or [],
-            read_remote_cost,
-        )
+        for attempt in range(len(delays) + 1):
+            remote = _reconciled_remote(
+                root_run_id,
+                child_run_ids or [],
+                read_remote_cost,
+            )
+            if remote is not None:
+                remote = quantize_usd(remote)
+            if not _cost_not_ready(remote, local_cost):
+                break
+            if attempt >= len(delays):
+                break
+            sleeper(delays[attempt])
     except Exception as exc:  # noqa: BLE001 - LangSmith being down is recorded, not fatal
         return Reconciliation(
             status="unavailable",
             local_cost_usd=local_cost,
             langsmith_cost_usd=None,
             detail=type(exc).__name__,
+        )
+    return _reconciliation_from_costs(local_cost, remote)
+
+
+def _cost_not_ready(remote: Decimal | None, local_cost: Decimal) -> bool:
+    """True when LangSmith has not priced a run that the ledger already charged."""
+    if local_cost <= 0:
+        return False
+    return remote is None or remote == 0
+
+
+def _reconciliation_from_costs(local_cost: Decimal, remote: Decimal | None) -> Reconciliation:
+    if _cost_not_ready(remote, local_cost):
+        observed = "empty" if remote is None else format_usd(remote)
+        return Reconciliation(
+            status="pending",
+            local_cost_usd=local_cost,
+            langsmith_cost_usd=remote,
+            detail=(
+                f"LangSmith total_cost {observed} is not ready; local {format_usd(local_cost)}"
+            ),
         )
     if remote is None:
         return Reconciliation(
@@ -128,19 +178,45 @@ def reconcile_invocation(
             langsmith_cost_usd=None,
             detail="metadata attached; LangSmith total_cost was empty",
         )
-    remote = quantize_usd(remote)
-    if remote == local_cost:
-        status = "reconciled"
-        detail = "LangSmith total_cost matches the local ledger"
-    else:
-        status = "mismatch"
-        detail = f"LangSmith total_cost {format_usd(remote)} != local {format_usd(local_cost)}"
+    if abs(remote - local_cost) <= RECONCILE_TOLERANCE_USD:
+        return Reconciliation(
+            status="reconciled",
+            local_cost_usd=local_cost,
+            langsmith_cost_usd=remote,
+            detail="LangSmith total_cost matches the local ledger",
+        )
     return Reconciliation(
-        status=status,
+        status="mismatch",
         local_cost_usd=local_cost,
         langsmith_cost_usd=remote,
-        detail=detail,
+        detail=f"LangSmith total_cost {format_usd(remote)} != local {format_usd(local_cost)}",
     )
+
+
+def _max_wait_seconds(explicit: float | None) -> float:
+    if explicit is not None:
+        return max(0.0, float(explicit))
+    raw = os.environ.get("POC_RECONCILE_MAX_WAIT_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_RECONCILE_MAX_WAIT_SECONDS
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_RECONCILE_MAX_WAIT_SECONDS
+
+
+def _backoff_delays(max_wait_seconds: float) -> list[float]:
+    remaining = max_wait_seconds
+    delays: list[float] = []
+    for step in _BACKOFF_STEPS:
+        if remaining <= 0:
+            break
+        take = min(step, remaining)
+        delays.append(take)
+        remaining -= take
+    if remaining > 0:
+        delays.append(remaining)
+    return delays
 
 
 def _stored_metadata(run: Any) -> dict[str, Any]:
@@ -211,11 +287,26 @@ def _reconciled_remote(
 
 
 def _remote_cost(run_id: str) -> Decimal | None:
+    import asyncio
+
     from langsmith import Client
+    from langsmith import utils as ls_utils
 
     client = Client()
     client.flush()
-    run: Any = client.read_run(run_id)
+    project_name = ls_utils.get_tracer_project() or "default"
+    project_id = str(client.read_project(project_name=project_name).id)
+
+    async def _retrieve() -> Any:
+        # Sync callers use one asyncio.run, as Client.runs.retrieve is async.
+        # selects must name every field this function reads.
+        return await client.runs.retrieve(
+            run_id,
+            project_id=project_id,
+            selects=["ID", "TOTAL_COST"],
+        )
+
+    run = asyncio.run(_retrieve())
     total = getattr(run, "total_cost", None)
     if total is None:
         return None
