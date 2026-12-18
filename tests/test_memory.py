@@ -211,6 +211,19 @@ def test_feed_heading_stays_when_no_url_was_stripped_from_that_line() -> None:
     assert sum(line.strip() == "-" for line in cleaned.splitlines()) == 1
 
 
+def test_appended_item_link_is_labeled_not_an_orphan_bullet() -> None:
+    from poc_agent.memory import append_missing_item_urls
+
+    url = "https://arxiv.org/abs/2611.32017v1"
+    summary = "Learning Agent States for Latent Action Modeling studies video latents."
+    appended = append_missing_item_urls(summary, [url], [])
+    assert appended.index(summary) < appended.index(url)
+    assert f"- Item link: {url}" in appended
+    assert "Item links from this fetch that were not placed inline above:" in appended
+    assert f"\n- {url}\n" not in f"\n{appended}\n"
+    assert append_missing_item_urls(f"Already inline {url}.", [url], []) == f"Already inline {url}."
+
+
 def test_summary_urls_are_omitted_even_when_they_were_not_stored_as_sources(tmp_path) -> None:
     from poc_agent.memory import (
         append_missing_item_urls,

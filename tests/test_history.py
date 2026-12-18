@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Self
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -250,6 +251,119 @@ def test_legacy_summary_link_is_not_appended_from_an_earlier_tool_message(tmp_pa
     assert item_b in saved[1]["source_urls"]
 
 
+def test_compacted_history_says_earlier_fetches_were_real() -> None:
+    feed = "FEED-BODY-SECRET-" + ("x" * 4_000)
+    messages = [
+        HumanMessage(content="job 1"),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "read_public_feed",
+                    "args": {"feed_id": "arxiv"},
+                    "id": "a1",
+                    "type": "tool_call",
+                }
+            ],
+        ),
+        ToolMessage(content=feed, tool_call_id="a1"),
+        AIMessage(content="SUMMARY-1 the agents persisted."),
+        HumanMessage(content="job 2"),
+    ]
+    bounded = bound_model_messages(messages, overhead_tokens=0, budget=60_000)
+    blob = _blob(bounded)
+    assert feed not in blob
+    assert "SUMMARY-1 the agents persisted." in blob
+    assert "live read_public_feed calls" in blob
+    assert "context budget" in blob
+    assert "not evidence that" in blob
+    assert "Do not tell the reader to disregard" in blob
+    assert getattr(bounded[-1], "content", "") == "job 2"
+    instructions = _instructions_text()
+    assert "Do not tell the reader to disregard an earlier summary" in instructions
+    assert "missing tool messages are not evidence" in instructions
+
+
+def test_truncated_hackernews_tool_text_still_counts_as_a_source() -> None:
+    """The run-7 failure: a 12_000 cut made the JSON invalid, so no HN URL was stored."""
+    from poc_agent.agent import _source_urls
+
+    early = "https://coderats.llc/"
+    raw = json.dumps(
+        {
+            "hits": [
+                {
+                    "_highlightResult": {"url": {"value": "https://highlight.example/1"}},
+                    "objectID": "11",
+                    "story_text": "s" * 3_500,
+                    "title": "Sudoer",
+                    "url": early,
+                },
+                {
+                    "objectID": "12",
+                    "story_text": "s" * 8_400,
+                    "title": "Later",
+                    "url": "https://example.test/later",
+                },
+            ]
+        }
+    )
+    assert raw.find(early) < 12_000
+    assert raw.find("https://example.test/later") > 12_000
+    truncated = raw[:12_000]
+    text = (
+        "source_url: https://hn.algolia.com/api/v1/search_by_date?q=1\n\n" + truncated
+    )
+    result = {
+        "messages": [
+            HumanMessage(content="tick"),
+            ToolMessage(content=text, tool_call_id="h"),
+        ]
+    }
+    stored = _source_urls(result)
+    assert early in stored
+    assert "https://highlight.example/1" not in stored
+    assert "https://hn.algolia.com/api/v1/search_by_date?q=1" in stored
+
+
+def test_paid_tick_stores_hackernews_urls_and_labels_a_missing_inline_link(tmp_path) -> None:
+    arxiv_links = [f"https://arxiv.org/abs/2611.0000{i}v1" for i in range(1, 6)]
+    hn_links = [
+        "https://coderats.llc/",
+        "https://comemor.tech/",
+        "https://agentlayover.io",
+        "https://github.com/vicotrbb/cubebot",
+        "https://github.com/octelium/cordium",
+    ]
+    settings = make_settings(tmp_path, anthropic_api_key="present")
+    opener = _FatOpener()
+    model = ScriptedChatModel(
+        responses=[
+            _tool("arxiv", "c1"),
+            _tool("hackernews", "c2"),
+            AIMessage(
+                content=(
+                    "Paper 5 studies latent actions.\n"
+                    f"The first paper is {arxiv_links[0]}."
+                ),
+                usage_metadata=usage(),
+            ),
+        ]
+    )
+    result = run_thread(settings=settings, thread_id="run-7", model=model, opener=opener)
+    records = json.loads((tmp_path / "memory" / "reported.json").read_text(encoding="utf-8"))
+    stored = records[0]["source_urls"]
+    for url in [*arxiv_links, *hn_links]:
+        assert url in stored
+    answer = result.answer
+    assert answer.index("Paper 5 studies latent actions.") < answer.index(arxiv_links[4])
+    assert f"- Item link: {arxiv_links[4]}" in answer
+    assert "Item links from this fetch that were not placed inline above:" in answer
+    assert f"\n- {arxiv_links[4]}\n" not in f"\n{answer}\n"
+    # The link the model already placed inline is not appended again.
+    assert answer.count(arxiv_links[0]) == 1
+
+
 def test_item_urls_come_from_entry_links_and_hn_hits() -> None:
     arxiv = item_urls_from_tool_text(
         "source_url: https://export.arxiv.org/api/query?q=1\n\n"
@@ -332,6 +446,25 @@ def _atom(url: str) -> bytes:
 
 def _hn(url: str) -> bytes:
     return json.dumps({"hits": [{"url": url, "objectID": "9"}]}).encode()
+
+
+def _instructions_text() -> str:
+    root = Path(__file__).resolve().parents[1]
+    return (root / "instructions.md").read_text(encoding="utf-8")
+
+
+class _FatOpener:
+    """Bodies large enough that a 12_000 character slice drops the last items."""
+
+    def __init__(self) -> None:
+        from tests.test_tools import _fat_arxiv, _fat_hackernews
+
+        self._arxiv = _fat_arxiv()
+        self._hn = _fat_hackernews()
+
+    def __call__(self, request, timeout):  # type: ignore[no-untyped-def]
+        payload = self._arxiv if "arxiv.org" in request.full_url else self._hn
+        return _Body(payload)
 
 
 def _blob(messages: list[object]) -> str:
