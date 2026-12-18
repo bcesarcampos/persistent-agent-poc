@@ -234,11 +234,16 @@ def _is_dangling_line(line: str) -> bool:
     )
 
 
+_APPENDED_LINK_HEADING = "Item links from this fetch that were not placed inline above:"
+
+
 def append_missing_item_urls(summary: str, item_urls: list[str], omitted: list[str]) -> str:
     """Append item links the summary does not already show and that are not stored.
 
     Feed endpoints are not item links. A link that is already in the summary
     is not repeated. A link in ``omitted`` was reported before and stays out.
+    Each appended link is labeled ``Item link:`` under a heading, so it is
+    not a bare bullet sitting apart from the item it belongs to.
     """
     skipped = {url for url in omitted if url}
     missing: list[str] = []
@@ -248,10 +253,11 @@ def append_missing_item_urls(summary: str, item_urls: list[str], omitted: list[s
         missing.append(url)
     if not missing:
         return summary
-    lines = "\n".join(f"- {url}" for url in missing)
+    lines = "\n".join(f"- Item link: {url}" for url in missing)
+    block = f"{_APPENDED_LINK_HEADING}\n{lines}"
     if not summary.strip():
-        return lines
-    return f"{summary.rstrip()}\n\n{lines}"
+        return block
+    return f"{summary.rstrip()}\n\n{block}"
 
 
 def _markdown_title(match: re.Match[str]) -> str:

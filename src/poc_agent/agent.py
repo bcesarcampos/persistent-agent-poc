@@ -14,7 +14,9 @@ After a paid run the harness writes file memory under ``data/memory/``. That
 write is not a model tool. A later run omits source URLs already stored there
 and keeps item links that are not stored yet. Before each model call, turns
 older than the latest user message are compacted so a long shared thread
-stays under the input cap. The checkpoint itself is left intact for resume.
+stays under the input cap. A kept earlier summary is labeled as the result of
+a live fetch whose tool body was omitted. The checkpoint itself is left intact
+for resume.
 """
 
 from __future__ import annotations
@@ -82,6 +84,23 @@ _PROFILE_READY = False
 # when the current turn fits. 3/5 of the default 100_000 cap is 60_000.
 _HISTORY_BUDGET_NUMERATOR = 3
 _HISTORY_BUDGET_DENOMINATOR = 5
+# Compaction drops tool messages. Without this note the model treats the
+# remaining summary as an answer that never fetched, and tells the reader
+# to disregard it.
+_COMPACTED_HISTORY_NOTE = (
+    "Note about earlier turns: each summary below was written after live "
+    "read_public_feed calls. Those tool bodies were omitted from this request "
+    "to stay within the context budget. The missing tool messages are not "
+    "evidence that those ticks skipped fetching. Do not tell the reader to "
+    "disregard those summaries, and do not describe them as answers written "
+    "without fetching."
+)
+_COMPACTED_SUMMARY_PREFIX = (
+    "[Earlier tick: live read_public_feed calls ran. Their tool bodies were "
+    "omitted from this request to stay within the context budget. The missing "
+    "tool messages are not evidence that this tick skipped fetching. "
+    "Do not tell the reader to disregard this summary.]\n\n"
+)
 
 
 class MissingCredentialError(RuntimeError):
@@ -541,21 +560,26 @@ def bound_model_messages(
 
     Prior turns drop their tool results and thinking blocks. The visible user
     text and the last assistant summary stay, newest first, until the
-    estimated request is within ``budget``. The current turn (the last human
-    message and everything after it) is kept whole so an in-progress tool
-    loop and a resume can finish. File memory, not this window, is the
-    cross-tick record of every reported source.
+    estimated request is within ``budget``. A kept prior turn is labeled as
+    a real ``read_public_feed`` result whose tool body was omitted, so a later
+    tick does not treat that summary as a fetch that never happened. The
+    current turn (the last human message and everything after it) is kept
+    whole so an in-progress tool loop and a resume can finish. File memory,
+    not this window, is the cross-tick record of every reported source.
     """
     start = _last_human_index(messages)
     current = list(messages[start:])
     selected: list[Any] = []
     for turn in reversed(_prior_turns(messages[:start])):
-        trial = list(turn) + selected
-        estimate = prepared_request_tokens(overhead_tokens, trial + current)
+        candidate = list(turn) + selected
+        estimate = prepared_request_tokens(
+            overhead_tokens,
+            _frame_compacted_history(candidate) + current,
+        )
         if estimate > budget:
             break
-        selected = trial
-    return selected + current
+        selected = candidate
+    return _frame_compacted_history(selected) + current
 
 
 def _last_human_index(messages: list[Any]) -> int:
@@ -600,8 +624,24 @@ def _compact_turn(human: Any, rest: list[Any]) -> list[Any] | None:
     if human_text.strip():
         turn.append(HumanMessage(content=human_text))
     if summary.strip():
-        turn.append(AIMessage(content=summary))
+        turn.append(AIMessage(content=_COMPACTED_SUMMARY_PREFIX + summary))
     return turn or None
+
+
+def _frame_compacted_history(selected: list[Any]) -> list[Any]:
+    """Tell the model that omitted tool bodies were real fetches.
+
+    The note is attached to the first kept user message so the prepared
+    request still alternates user and assistant turns. It is not written
+    back to the checkpoint.
+    """
+    if not selected:
+        return selected
+    first = selected[0]
+    if isinstance(first, HumanMessage) and isinstance(first.content, str):
+        framed = HumanMessage(content=f"{_COMPACTED_HISTORY_NOTE}\n\n{first.content}")
+        return [framed, *selected[1:]]
+    return [HumanMessage(content=_COMPACTED_HISTORY_NOTE), *selected]
 
 
 def _visible_text(message: Any) -> str:

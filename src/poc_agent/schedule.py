@@ -50,11 +50,12 @@ def content_hash(feed_id: str, *, opener: Opener | None = None) -> str:
 def canonical_feed_text(feed_id: str, text: str) -> str:
     """Text change detection hashes.
 
-    ``fetch_feed`` still returns the raw body to the model. For arXiv, the
-    Atom feed rewrites its top-level ``<updated>`` timestamp on every fetch
-    even when the entries are unchanged. That element is removed before
-    hashing. An ``<updated>`` inside an ``<entry>`` stays, so a changed paper
-    still changes the digest. Other feeds are hashed as returned.
+    ``fetch_feed`` returns the text the model sees. For arXiv that text is one
+    block per entry and does not include the feed-level Atom ``<updated>``
+    timestamp, which changes on every fetch. This function still strips a
+    feed-level ``<updated>`` when the body is raw Atom. An ``<updated>``
+    inside an ``<entry>`` stays, so a changed paper still changes the digest.
+    Other feeds are hashed as returned.
     """
     if feed_id != "arxiv":
         return text
