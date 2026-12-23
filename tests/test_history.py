@@ -24,7 +24,10 @@ def test_twenty_two_ticks_stay_under_the_input_cap_and_keep_recent_memory() -> N
 
     Older feed bodies and thinking signatures are not sent. The newest prior
     summary is. The current turn, including its signature, is kept for the
-    tool loop, but that signature does not count toward the cap.
+    tool loop, but that signature does not count toward the cap. History plus
+    the opening user message fits the history budget; later tool bodies on
+    that turn may push the full request over the budget and must still stay
+    under the input cap.
     """
     feed_chars = 12_000
     signature = "sig-" + ("s" * 20_000)
@@ -67,7 +70,9 @@ def test_twenty_two_ticks_stay_under_the_input_cap_and_keep_recent_memory() -> N
     assert "FEED-BODY-22-" in blob
     assert f"{signature}-22" in blob
     estimate = prepared_request_tokens(1_000, bounded)
-    assert estimate <= budget
+    opening = messages[-5]
+    history_and_opening = bounded[: -len(messages[-5:])] + [opening]
+    assert prepared_request_tokens(1_000, history_and_opening) <= budget
     assert estimate < 100_000
     # The signature is still on the current-turn message, and it is not counted.
     without_signatures = approximate_request_tokens(_request(bounded))

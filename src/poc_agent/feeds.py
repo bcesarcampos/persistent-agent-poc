@@ -21,9 +21,9 @@ from langchain_core.tools import tool
 # ``prepare_feed_text``, which is capped by ``MAX_RESPONSE_CHARS``.
 MAX_RESPONSE_BYTES = 256_000
 # Two feeds at this cap are 40_000 characters. The input estimate is one
-# token per character, so both bodies fit under the 60_000 history budget
-# (three fifths of the 100_000 input cap) with room for the system prompt,
-# and stay well under that input cap. Compaction usually stays far below it.
+# token per character, so both bodies plus compacted history sized to the
+# 60_000 history budget (three fifths of the 100_000 input cap) stay under
+# that input cap. Compaction usually stays far below it.
 MAX_RESPONSE_CHARS = 20_000
 _USER_AGENT = "poc-agent/0.1 (read-only research watcher)"
 
