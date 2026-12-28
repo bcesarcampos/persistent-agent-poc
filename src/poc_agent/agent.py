@@ -14,9 +14,11 @@ After a paid run the harness writes file memory under ``data/memory/``. That
 write is not a model tool. A later run omits source URLs already stored there
 and keeps item links that are not stored yet. Before each model call, turns
 older than the latest user message are compacted so a long shared thread
-stays under the input cap. A kept earlier summary is labeled as the result of
-a live fetch whose tool body was omitted. The checkpoint itself is left intact
-for resume.
+stays under the input cap. The window is sized against the turn's opening
+user message only, so later tool results cannot shrink the prefix that
+thinking signatures are bound to. A kept earlier summary is labeled as the
+result of a live fetch whose tool body was omitted. The checkpoint itself is
+left intact for resume.
 """
 
 from __future__ import annotations
@@ -80,8 +82,10 @@ _HIDDEN_TOOLS = frozenset(
     }
 )
 _PROFILE_READY = False
-# Prepared requests stay at or below this fraction of POC_MAX_INPUT_TOKENS
-# when the current turn fits. 3/5 of the default 100_000 cap is 60_000.
+# History plus the opening user message stay at or below this fraction of
+# POC_MAX_INPUT_TOKENS. 3/5 of the default 100_000 cap is 60_000. Tool results
+# that arrive later in the turn are not part of that sizing, so every model
+# call in the turn sends the same prior-turn prefix.
 _HISTORY_BUDGET_NUMERATOR = 3
 _HISTORY_BUDGET_DENOMINATOR = 5
 # Compaction drops tool messages. Without this note the model treats the
@@ -539,11 +543,12 @@ def _item_urls(result: dict[str, Any]) -> list[str]:
 
 
 def history_input_budget(max_input_tokens: int) -> int:
-    """Character budget for one prepared request, well under the input cap.
+    """Character budget for compacted history plus the opening user message.
 
-    The current turn is never trimmed. Older turns are compacted until the
-    estimated request fits here. Three fifths of the default 100_000 cap is
-    60_000, which leaves room for two feed bodies on the current turn.
+    The current turn is never trimmed. Older turns are compacted until history
+    and that opening message fit here. Three fifths of the default 100_000 cap
+    is 60_000, which leaves room under the input cap for two feed bodies and
+    thinking on later calls of the same turn.
     """
     if max_input_tokens < 1:
         return 1
@@ -560,7 +565,11 @@ def bound_model_messages(
 
     Prior turns drop their tool results and thinking blocks. The visible user
     text and the last assistant summary stay, newest first, until the
-    estimated request is within ``budget``. A kept prior turn is labeled as
+    estimated request is within ``budget``. The estimate uses the turn's
+    opening human message only: tool results and thinking blocks that arrive
+    later must not change which prior turns are sent. Anthropic binds each
+    thinking signature to the request prefix, so a prefix that shrinks
+    between two calls of one turn is a 400. A kept prior turn is labeled as
     a real ``read_public_feed`` result whose tool body was omitted, so a later
     tick does not treat that summary as a fetch that never happened. The
     current turn (the last human message and everything after it) is kept
@@ -569,12 +578,17 @@ def bound_model_messages(
     """
     start = _last_human_index(messages)
     current = list(messages[start:])
+    # Size the window against the opening user message only. Tool results and
+    # thinking blocks that arrive later in the turn must not change which prior
+    # turns are sent: the API binds each thinking signature to the request
+    # prefix, so a prefix that shrinks between two calls of one turn is a 400.
+    anchor = list(messages[start : start + 1])
     selected: list[Any] = []
     for turn in reversed(_prior_turns(messages[:start])):
         candidate = list(turn) + selected
         estimate = prepared_request_tokens(
             overhead_tokens,
-            _frame_compacted_history(candidate) + current,
+            _frame_compacted_history(candidate) + anchor,
         )
         if estimate > budget:
             break
